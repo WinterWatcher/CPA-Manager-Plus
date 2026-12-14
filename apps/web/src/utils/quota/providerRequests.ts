@@ -27,7 +27,7 @@ import type {
   XaiProductUsageSummary,
 } from '@/types';
 import { apiCallApi, getApiCallErrorMessage } from '@/services/api/apiCall';
-import { createScopedApiRequestConfig, type ApiClientRequestScope } from '@/services/api/client';
+import { apiClient, createScopedApiRequestConfig, type ApiClientRequestScope } from '@/services/api/client';
 import { isRecord } from '@/utils/helpers';
 import { sha256Hex } from '@/utils/apiKeyHash';
 import {
@@ -310,10 +310,32 @@ export const fetchAntigravityQuota = async (
     throw new Error(t('antigravity_quota.missing_auth_index'));
   }
 
+  const requestConfig = requestScope ? createScopedApiRequestConfig(requestScope) : undefined;
+  const rawProvider = String(file.provider ?? file.type ?? file.typo ?? '')
+    .trim()
+    .toLowerCase();
+  const quotaProvider = String(file['quota_provider'] ?? file.quotaProvider ?? '')
+    .trim()
+    .toLowerCase();
+  if (rawProvider === 'agy' || quotaProvider === 'agy') {
+    const rawPayload = await apiClient.post<unknown>(
+      '/quota/fetch',
+      { auth_index: authIndex, provider: 'agy' },
+      requestConfig
+    );
+    const payload = parseAntigravityPayload(rawPayload) as AntigravityQuotaSummaryPayload | null;
+    const groups = payload ? buildAntigravityQuotaGroups(payload) : [];
+    return {
+      groups,
+      quotaInventoryObserved: true,
+      subscription: null,
+      serverTimeOffsetMs: null,
+    };
+  }
+
   const projectId = await resolveAntigravityProjectId(file, requestScope);
   const requestBody = JSON.stringify({ project: projectId });
   const subscriptionPromise = fetchAntigravityQuotaSubscription(authIndex, requestScope);
-  const requestConfig = requestScope ? createScopedApiRequestConfig(requestScope) : undefined;
 
   let lastError = '';
   let lastStatus: number | undefined;

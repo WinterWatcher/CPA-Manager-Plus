@@ -603,7 +603,7 @@ export const buildAccountQuotaSnapshotQueryAccounts = (
   );
   return rows.flatMap((row) => {
     const target = targets.get(row.selectionKey);
-    if (!target || !['codex', 'claude', 'antigravity', 'kimi', 'xai', 'devin', 'meta'].includes(row.provider)) {
+    if (!target || !['codex', 'claude', 'antigravity', 'agy', 'kimi', 'xai', 'devin', 'meta'].includes(row.provider)) {
       return [];
     }
     return [
@@ -1115,15 +1115,17 @@ const snapshotDefinition = (
   key: string
 ): AccountQuotaWindowDefinition => {
   const provider: AccountQuotaWindowSource =
-    options.provider === 'codex' ||
-    options.provider === 'claude' ||
-    options.provider === 'antigravity' ||
-    options.provider === 'kimi' ||
-    options.provider === 'meta' ||
-    options.provider === 'xai' ||
-    options.provider === 'devin'
-      ? options.provider
-      : 'summary';
+    options.provider === 'agy'
+      ? 'antigravity'
+      : options.provider === 'codex' ||
+          options.provider === 'claude' ||
+          options.provider === 'antigravity' ||
+          options.provider === 'kimi' ||
+          options.provider === 'meta' ||
+          options.provider === 'xai' ||
+          options.provider === 'devin'
+        ? options.provider
+        : 'summary';
   const resetAtMs = snapshot.cycle_end_ms ?? null;
   const lifecycle = snapshotLifecycleDefinition(snapshot);
   const currentStartMs = lifecycle.currentCycle?.actualStartMs ?? snapshot.cycle_start_ms ?? null;

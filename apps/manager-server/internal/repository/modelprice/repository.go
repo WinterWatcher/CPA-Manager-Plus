@@ -12,6 +12,7 @@ import (
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/usagepricing"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usageidentity"
 )
 
 var ErrStructureChangeAfterRawDeletion = errors.New("model price structure cannot change after archived raw usage has been deleted")
@@ -643,11 +644,58 @@ func (r *repository) SaveCandidates(ctx context.Context, candidates []model.Mode
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := usagepricing.VerifyRetainedPricingRebuildSourceTx(ctx, tx); err != nil {
-		if errors.Is(err, usagepricing.ErrRetainedPricingHistoryIncomplete) {
-			return fmt.Errorf("%w: %v", ErrStructureChangeAfterRawDeletion, err)
-		}
+	beforePrices, err := r.LoadAllTx(ctx, tx)
+	if err != nil {
 		return err
+	}
+	seenKeys := make(map[string]struct{}, len(candidates))
+	changedKeys := make([]string, 0, len(candidates))
+	for _, cand := range candidates {
+		modelID := strings.TrimSpace(cand.Model)
+		if modelID == "" {
+			continue
+		}
+		if _, ok := seenKeys[modelID]; ok {
+			continue
+		}
+		seenKeys[modelID] = struct{}{}
+		changedKeys = append(changedKeys, modelID)
+	}
+	sort.Strings(changedKeys)
+	if len(changedKeys) > 0 {
+		// Candidate staging does not modify active model_prices yet, so verify
+		// the archive/unused-model preconditions against a synthetic post-revision
+		// without restamping live rollup revisions ahead of approval.
+		probeAfter := make(map[string]model.ModelPrice, len(beforePrices)+len(changedKeys))
+		for k, v := range beforePrices {
+			probeAfter[k] = v
+		}
+		for _, k := range changedKeys {
+			if _, exists := probeAfter[k]; !exists {
+				probeAfter[k] = model.ModelPrice{Prompt: 1, Completion: 1}
+			}
+		}
+		beforeRevision := model.ModelPriceStructureRevision(beforePrices)
+		probeRevision := model.ModelPriceStructureRevision(probeAfter)
+		if beforeRevision != probeRevision {
+			if err := usagepricing.CheckAndAdvanceUnusedPriceStructureChangeTx(
+				ctx,
+				tx,
+				beforeRevision,
+				probeRevision,
+				changedKeys,
+				time.Now().UnixMilli(),
+			); err != nil {
+				if errors.Is(err, usagepricing.ErrRetainedPricingHistoryIncomplete) {
+					return fmt.Errorf("%w: %v", ErrStructureChangeAfterRawDeletion, err)
+				}
+				return err
+			}
+			// Restore active rollup revision stamps since candidates are staged, not yet active.
+			beforeFullRev := usageidentity.PricingStructureRevision(beforeRevision)
+			_, _ = tx.ExecContext(ctx, `update usage_pricing_rollup_state set structure_revision = ?`, beforeFullRev)
+			_, _ = tx.ExecContext(ctx, `update usage_monitoring_rollup_state set structure_revision = ?`, beforeFullRev)
+		}
 	}
 
 	stmt, err := tx.PrepareContext(ctx, `insert into model_price_candidates (

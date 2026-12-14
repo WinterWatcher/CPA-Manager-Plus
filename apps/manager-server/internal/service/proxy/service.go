@@ -116,6 +116,7 @@ var cpaBuiltinManagementPathHeads = map[string]struct{}{
 	"monitoring":                {},
 	"plugin-store":              {},
 	"plugins":                   {},
+	"quota":                     {},
 	"reload":                    {},
 	"security-shield":           {},
 	"usage":                     {},

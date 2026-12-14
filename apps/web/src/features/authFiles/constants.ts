@@ -27,11 +27,12 @@ export type AuthFileModelItem = {
 };
 export type AuthFileIconAsset = string | { light: string; dark: string };
 
-export type QuotaProviderType = 'antigravity' | 'claude' | 'codex' | 'kimi' | 'xai' | 'devin' | 'meta';
+export type QuotaProviderType = 'antigravity' | 'agy' | 'claude' | 'codex' | 'kimi' | 'xai' | 'devin' | 'meta';
 export type OAuthConfigLoadState = 'loading' | 'ready' | 'unsupported' | 'error';
 
 export const QUOTA_PROVIDER_TYPES = new Set<QuotaProviderType>([
   'antigravity',
+  'agy',
   'claude',
   'codex',
   'kimi',
@@ -97,6 +98,10 @@ export const TYPE_COLORS: Record<string, TypeColorSet> = {
     light: { bg: '#e0f7fa', text: '#006064' },
     dark: { bg: '#004d40', text: '#80deea' },
   },
+  agy: {
+    light: { bg: '#e0f7fa', text: '#006064' },
+    dark: { bg: '#004d40', text: '#80deea' },
+  },
   // xAI / Grok: graphite brand treatment, distinct from blue and purple providers
   xai: {
     light: { bg: '#f3f4f6', text: '#111827', border: '1px solid #d1d5db' },
@@ -132,6 +137,7 @@ export const TYPE_COLORS: Record<string, TypeColorSet> = {
 
 export const AUTH_FILE_ICONS: Record<string, AuthFileIconAsset> = {
   antigravity: iconAntigravity,
+  agy: iconAntigravity,
   aistudio: iconGemini,
   claude: iconClaude,
   codex: iconCodex,

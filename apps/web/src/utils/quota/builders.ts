@@ -318,7 +318,18 @@ export function buildAntigravityQuotaGroups(
           const rawId =
             normalizeStringValue(bucket.bucketId ?? bucket.bucket_id) ??
             `${groupId}-${window ?? `bucket-${bucketIndex + 1}`}`;
-          const label = normalizeStringValue(bucket.displayName ?? bucket.display_name) ?? rawId;
+          const windowFallbackLabel = (() => {
+            const w = window?.toLowerCase();
+            if (w === '5h' || w === 'five-hour' || w === 'five_hour') return '5 Hour Limit';
+            if (w === 'weekly' || w === 'week') return 'Weekly Limit';
+            if (w === 'daily' || w === 'day') return 'Daily Limit';
+            if (w === 'monthly' || w === 'month') return 'Monthly Limit';
+            return undefined;
+          })();
+          const label =
+            normalizeStringValue(bucket.displayName ?? bucket.display_name) ??
+            windowFallbackLabel ??
+            rawId;
 
           return {
             id: rawId,

@@ -1039,7 +1039,7 @@ export const resolveAccountQuota = (
     });
   }
 
-  if (provider === 'antigravity') {
+  if (provider === 'antigravity' || provider === 'agy') {
     const quota = getCredentialScopedQuotaState(stores.antigravityQuota, file);
     if (!quota) return emptyQuota(filePlanType);
     const antigravityPlanType = resolveAntigravityPlanType(quota.subscription, filePlanType);

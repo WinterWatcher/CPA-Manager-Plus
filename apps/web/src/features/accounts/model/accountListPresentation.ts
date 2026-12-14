@@ -554,7 +554,7 @@ const resolveAntigravityAvailability = (
   row: AccountRow,
   quotaWindows: AccountListQuotaWindowPresentation[]
 ): AccountGroupedQuotaAvailabilitySummary | null => {
-  if (row.provider !== 'antigravity') return null;
+  if (row.provider !== 'antigravity' && row.provider !== 'agy') return null;
   return summarizeGroupedQuotaAvailability(
     quotaWindows.map((window) => ({
       groupLabel: window.groupLabel,

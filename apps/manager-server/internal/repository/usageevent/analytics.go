@@ -226,6 +226,11 @@ type ChannelProviderModelStat struct {
 	CacheReadTokens              int64
 	CacheCreationTokens          int64
 	TotalTokens                  int64
+	Capability                   string
+	BillingUnit                  string
+	Quantity                     float64
+	InputQuantity                float64
+	OutputQuantity               float64
 	LastSeenMS                   int64
 	AvgLatencyMS                 sql.NullFloat64
 	LatencySamples               int64
@@ -1627,9 +1632,14 @@ select
 	coalesce(max(timestamp_ms), 0),
 	avg(nullif(latency_ms, 0)),
 	count(nullif(latency_ms, 0)),
-	coalesce(sum(case when latency_ms is not null and latency_ms != 0 then latency_ms else 0 end), 0)
+	coalesce(sum(case when latency_ms is not null and latency_ms != 0 then latency_ms else 0 end), 0),
+	coalesce(capability, ''),
+	coalesce(billing_unit, ''),
+	coalesce(sum(case when failed = 0 then quantity else 0 end), 0),
+	coalesce(sum(case when failed = 0 then input_quantity else 0 end), 0),
+	coalesce(sum(case when failed = 0 then output_quantity else 0 end), 0)
 from banded_usage_events `+where+`
-group by coalesce(auth_index, ''), coalesce(nullif(trim(auth_provider_snapshot), ''), provider, ''), analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, '')
+group by coalesce(auth_index, ''), coalesce(nullif(trim(auth_provider_snapshot), ''), provider, ''), analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, ''), coalesce(capability, ''), coalesce(billing_unit, '')
 order by count(*) desc, coalesce(auth_index, '') asc, coalesce(nullif(trim(auth_provider_snapshot), ''), provider, '') asc, analytics_model_value asc, billing_model asc, pricing_model_value asc, context_threshold_tokens_value asc, coalesce(service_tier, '') asc`, args...)
 	if err != nil {
 		return nil, err
@@ -1671,6 +1681,11 @@ order by count(*) desc, coalesce(auth_index, '') asc, coalesce(nullif(trim(auth_
 			&stat.AvgLatencyMS,
 			&stat.LatencySamples,
 			&stat.LatencySumMS,
+			&stat.Capability,
+			&stat.BillingUnit,
+			&stat.Quantity,
+			&stat.InputQuantity,
+			&stat.OutputQuantity,
 		); err != nil {
 			return nil, err
 		}

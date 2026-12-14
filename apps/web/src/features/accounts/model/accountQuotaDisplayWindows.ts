@@ -847,7 +847,7 @@ export const buildAccountQuotaDisplayWindows = (
     if (windows.length) return windows;
   }
 
-  if (row.provider === 'antigravity') {
+  if (row.provider === 'antigravity' || row.provider === 'agy') {
     const windows = buildAntigravityQuotaDisplayWindows(row, options);
     if (windows.length) return windows;
   }

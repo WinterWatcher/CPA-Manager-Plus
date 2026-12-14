@@ -5,8 +5,20 @@ const { mocks } = vi.hoisted(() => ({
   mocks: {
     getSubscription: vi.fn(),
     request: vi.fn(),
+    apiPost: vi.fn(),
   },
 }));
+
+vi.mock('@/services/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/api/client')>();
+  return {
+    ...actual,
+    apiClient: {
+      ...actual.apiClient,
+      post: mocks.apiPost,
+    },
+  };
+});
 
 vi.mock('@/services/api/apiCall', () => ({
   apiCallApi: {
@@ -79,6 +91,7 @@ beforeEach(() => {
   mocks.getSubscription.mockReset();
   mocks.getSubscription.mockResolvedValue(null);
   mocks.request.mockReset();
+  mocks.apiPost.mockReset();
 });
 
 describe('buildCodexQuotaWindows', () => {
@@ -4712,6 +4725,52 @@ describe('fetchAntigravityQuota', () => {
 
     expect(result.groups).toEqual([]);
     expect(result.quotaInventoryObserved).toBe(true);
+  });
+
+  it('fetches native agy plugin quota via POST /quota/fetch and maps window fallback labels', async () => {
+    mocks.apiPost.mockResolvedValueOnce({
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              window: '5h',
+              remainingFraction: 0.97,
+              resetTime: '2026-12-21T02:57:43Z',
+              description: '5h limit',
+            },
+            {
+              window: 'weekly',
+              remainingFraction: 1,
+              resetTime: '2026-12-28T02:57:43Z',
+              description: 'Weekly limit',
+            },
+          ],
+        },
+      ],
+    });
+
+    const result = await fetchAntigravityQuota(
+      {
+        name: 'agy-test.json',
+        provider: 'agy',
+        authIndex: 'agy-auth-1',
+      },
+      t
+    );
+
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      '/quota/fetch',
+      { auth_index: 'agy-auth-1', provider: 'agy' },
+      undefined
+    );
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(result.quotaInventoryObserved).toBe(true);
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0].buckets.map((b) => [b.label, b.remainingFraction])).toEqual([
+      ['5 Hour Limit', 0.97],
+      ['Weekly Limit', 1],
+    ]);
   });
 });
 

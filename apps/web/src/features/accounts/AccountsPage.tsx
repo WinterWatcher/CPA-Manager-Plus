@@ -486,7 +486,7 @@ const getMainListQuotaWindowLimit = (
   layoutMode: AccountsLayoutMode,
   row: AccountRow
 ): number => {
-  if (row.provider === ANTIGRAVITY_CONFIG.type) {
+  if (row.provider === ANTIGRAVITY_CONFIG.type || row.provider === 'agy') {
     if (layoutMode === 'table') return ANTIGRAVITY_MAIN_LIST_QUOTA_WINDOW_LIMIT;
     return ANTIGRAVITY_MULTI_WINDOW_PLAN_TYPES.has(row.canonicalPlanType ?? '')
       ? ANTIGRAVITY_MAIN_LIST_QUOTA_WINDOW_LIMIT
@@ -499,7 +499,7 @@ const getCardQuotaWindowGroups = (
   row: AccountRow,
   windows: AccountQuotaDisplayWindow[]
 ): Array<{ key: string; windows: AccountQuotaDisplayWindow[] }> => {
-  if (row.provider !== ANTIGRAVITY_CONFIG.type) return [{ key: 'all', windows }];
+  if (row.provider !== ANTIGRAVITY_CONFIG.type && row.provider !== 'agy') return [{ key: 'all', windows }];
 
   const effectiveWindows = windows.some((w) => !w.key.endsWith('-shared'))
     ? windows.filter((w) => !w.key.endsWith('-shared'))
@@ -3247,6 +3247,7 @@ export function AccountsPage() {
           prune(CLAUDE_CONFIG, setClaudeQuota);
           break;
         case ANTIGRAVITY_CONFIG.type:
+        case 'agy':
           prune(ANTIGRAVITY_CONFIG, setAntigravityQuota);
           break;
         case KIMI_CONFIG.type:
@@ -4119,7 +4120,8 @@ export function AccountsPage() {
           }
           break;
         }
-        case ANTIGRAVITY_CONFIG.type: {
+        case ANTIGRAVITY_CONFIG.type:
+        case 'agy': {
           const state = getCredentialScopedQuotaState(baseQuotaStores.antigravityQuota, row.raw);
           if (
             state?.status === 'success' &&
@@ -7090,6 +7092,7 @@ export function AccountsPage() {
             )
           );
         case ANTIGRAVITY_CONFIG.type:
+        case 'agy':
           return toAccountQuotaRefreshOutcome(
             await refreshWithConfig(
               ANTIGRAVITY_CONFIG,
@@ -11898,7 +11901,7 @@ export function AccountsPage() {
                   >
                     {ctx.mainListWindows.length > 0 ? (
                       <div className={styles.accountGridCardQuotaList}>
-                        {row.provider === ANTIGRAVITY_CONFIG.type
+                        {row.provider === ANTIGRAVITY_CONFIG.type || row.provider === 'agy'
                           ? quotaWindowGroups.map((group) => (
                               <div
                                 key={group.key}

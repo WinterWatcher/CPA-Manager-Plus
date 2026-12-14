@@ -968,7 +968,7 @@ const buildOverviewCapacity = (
   listItem: AccountListPresentationItem
 ): AccountDetailOverviewCapacity => {
   const groupedAvailability =
-    row.provider === 'antigravity'
+    row.provider === 'antigravity' || row.provider === 'agy'
       ? summarizeGroupedQuotaAvailability(
           quotaWindows.map((window) => ({
             groupLabel: window.groupLabel,

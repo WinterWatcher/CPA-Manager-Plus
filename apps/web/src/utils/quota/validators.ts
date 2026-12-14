@@ -13,7 +13,8 @@ export function resolveAuthProvider(file: AuthFileItem): string {
 }
 
 export function isAntigravityFile(file: AuthFileItem): boolean {
-  return resolveAuthProvider(file) === 'antigravity';
+  const provider = resolveAuthProvider(file);
+  return provider === 'antigravity' || provider === 'agy';
 }
 
 export function isClaudeFile(file: AuthFileItem): boolean {
