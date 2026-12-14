@@ -104,6 +104,7 @@ var errAuthFileMutationBodyTooLarge = errors.New("auth file mutation body is too
 var cpaBuiltinManagementPathHeads = map[string]struct{}{
 	"account-action-candidates": {},
 	"accounts":                  {},
+	"agy-security":              {},
 	"api-call":                  {},
 	"api-key-aliases":           {},
 	"api-key-usage":             {},
@@ -116,6 +117,7 @@ var cpaBuiltinManagementPathHeads = map[string]struct{}{
 	"plugin-store":              {},
 	"plugins":                   {},
 	"reload":                    {},
+	"security-shield":           {},
 	"usage":                     {},
 	"usage-statistics-enabled":  {},
 }

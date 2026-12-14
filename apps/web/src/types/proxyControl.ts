@@ -159,6 +159,120 @@ export interface ProxyHistoryItem {
   error_code?: string;
 }
 
+export type AgyBindingHealth = 'healthy' | 'degraded' | 'failed' | 'unbound' | 'unknown';
+
+export interface AgyAccountBinding {
+  account: string;
+  auth_file_name: string;
+  email?: string;
+  disabled: boolean;
+  auth_status?: string;
+  status_message?: string;
+  auth_proxy_url?: string;
+  bound: boolean;
+  port?: number;
+  proxy_url?: string;
+  node_tag?: string;
+  node_display_name?: string;
+  node_server?: string;
+  node_type?: string;
+  node_country?: string;
+  exit_ip?: string;
+  ip_collision: boolean;
+  collision_with?: string[];
+  google_reachable?: boolean;
+  google_latency_ms?: number;
+  port_listening: boolean;
+  health: AgyBindingHealth;
+  last_checked_at?: string;
+  last_error?: string;
+}
+
+export interface AgyHardeningCheck {
+  key: string;
+  label: string;
+  passed: boolean;
+  actual?: string;
+  expected?: string;
+}
+
+export interface AgyHardeningAudit {
+  available: boolean;
+  routing_strategy?: string;
+  mode?: string;
+  binary_path?: string;
+  sandbox?: boolean;
+  dangerously_skip_permissions?: boolean;
+  auto_disable_tos?: boolean;
+  enforce_limits?: boolean;
+  limits_refresh_interval?: string;
+  acp_max_workers?: number;
+  model_api_max_retries?: number;
+  checks: AgyHardeningCheck[];
+}
+
+export interface AgyBindingsSummary {
+  total_accounts: number;
+  active_accounts: number;
+  bound_accounts: number;
+  unbound_active_accounts: number;
+  unique_exit_ips: number;
+  collision_count: number;
+  healthy_count: number;
+}
+
+export interface AgyBindingsOverview {
+  enabled: boolean;
+  mux_config_path?: string;
+  subscription_available: boolean;
+  summary: AgyBindingsSummary;
+  hardening: AgyHardeningAudit;
+  bindings: AgyAccountBinding[];
+  updated_at: string;
+}
+
+export interface AgyCandidateNode {
+  tag: string;
+  display_name: string;
+  type: string;
+  server: string;
+  server_port?: number;
+  country: string;
+  region: string;
+  google_compatible: boolean;
+  in_use_by?: string[];
+}
+
+export interface AgyCandidateNodesResponse {
+  items: AgyCandidateNode[];
+  total: number;
+  subscription_available: boolean;
+}
+
+export interface AgyBindRequest {
+  node_tag: string;
+  port?: number;
+  probe_after_bind?: boolean;
+  sync_auth_file?: boolean;
+}
+
+export interface AgyProbeRequest {
+  account?: string;
+}
+
+export interface AgyAutoAssignRequest {
+  rebalance_collisions?: boolean;
+  include_disabled?: boolean;
+  preferred_countries?: string[];
+}
+
+export interface AgyAutoAssignResult {
+  assigned: AgyAccountBinding[];
+  skipped?: string[];
+  errors?: string[];
+  overview: AgyBindingsOverview;
+}
+
 export interface ProxyHistoryPage {
   items: ProxyHistoryItem[];
   total: number;

@@ -386,7 +386,61 @@ func clearConfigEnv(t *testing.T) {
 		"USAGE_ARCHIVE_RETENTION_ENABLED",
 		"USAGE_ARCHIVE_RETENTION_DAYS",
 		"PANEL_PATH",
+		"AGY_PROXY_MUX_CONFIG",
+		"AGY_PROXY_MAP_FILE",
+		"AGY_PROXY_SUBSCRIPTION_FILE",
+		"AGY_PROXY_STATE_FILE",
+		"AGY_PROXY_PORT_START",
+		"AGY_PROXY_PORT_END",
 	} {
 		t.Setenv(key, "")
 	}
+}
+
+func TestLoadAgyProxyConfig(t *testing.T) {
+	t.Run("defaults and derived map path", func(t *testing.T) {
+		clearConfigEnv(t)
+		dir := t.TempDir()
+		t.Setenv("USAGE_DATA_DIR", filepath.Join(dir, "data"))
+		t.Setenv("AGY_PROXY_MUX_CONFIG", filepath.Join(dir, "mux", "config.json"))
+
+		cfg, err := LoadWithoutCreatingDefault()
+		if err != nil {
+			t.Fatalf("LoadWithoutCreatingDefault() error = %v", err)
+		}
+		if want := filepath.Join(dir, "mux", "account-proxies.conf"); cfg.AgyProxy.MapFilePath != want {
+			t.Fatalf("MapFilePath = %q, want %q", cfg.AgyProxy.MapFilePath, want)
+		}
+		if want := filepath.Join(dir, "data", "agy-proxy-state.json"); cfg.AgyProxy.StateFilePath != want {
+			t.Fatalf("StateFilePath = %q, want %q", cfg.AgyProxy.StateFilePath, want)
+		}
+		if cfg.AgyProxy.PortStart != 2401 || cfg.AgyProxy.PortEnd != 2499 {
+			t.Fatalf("ports = %d..%d, want 2401..2499", cfg.AgyProxy.PortStart, cfg.AgyProxy.PortEnd)
+		}
+	})
+
+	t.Run("env overrides", func(t *testing.T) {
+		clearConfigEnv(t)
+		dir := t.TempDir()
+		t.Setenv("USAGE_DATA_DIR", filepath.Join(dir, "data"))
+		t.Setenv("AGY_PROXY_MUX_CONFIG", "/etc/agy-proxy-mux/config.json")
+		t.Setenv("AGY_PROXY_MAP_FILE", "/etc/agy-proxy-mux/custom.conf")
+		t.Setenv("AGY_PROXY_SUBSCRIPTION_FILE", "/var/lib/skyvpn/subscription.json")
+		t.Setenv("AGY_PROXY_STATE_FILE", "/data/custom-state.json")
+		t.Setenv("AGY_PROXY_PORT_START", "2410")
+		t.Setenv("AGY_PROXY_PORT_END", "2450")
+
+		cfg, err := LoadWithoutCreatingDefault()
+		if err != nil {
+			t.Fatalf("LoadWithoutCreatingDefault() error = %v", err)
+		}
+		if cfg.AgyProxy.MuxConfigPath != "/etc/agy-proxy-mux/config.json" ||
+			cfg.AgyProxy.MapFilePath != "/etc/agy-proxy-mux/custom.conf" ||
+			cfg.AgyProxy.SubscriptionPath != "/var/lib/skyvpn/subscription.json" ||
+			cfg.AgyProxy.StateFilePath != "/data/custom-state.json" ||
+			cfg.AgyProxy.PortStart != 2410 ||
+			cfg.AgyProxy.PortEnd != 2450 {
+			t.Fatalf("AgyProxy = %#v", cfg.AgyProxy)
+		}
+	})
 }

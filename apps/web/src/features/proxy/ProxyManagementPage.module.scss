@@ -166,7 +166,8 @@
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
-.healthPill.unknown {
+.healthPill.unknown,
+.healthPill.unbound {
   background-color: rgba(148, 163, 184, 0.12);
   color: #64748b;
   border: 1px solid rgba(148, 163, 184, 0.3);
@@ -385,4 +386,157 @@
   padding: 10px;
   border-radius: 6px;
   background-color: var(--bg-secondary);
+}
+
+/* AGY Per-Account Exit IP Isolation */
+.agySummaryRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.agyKpiBox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.agyKpiLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agyKpiValue {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.agySuccessText {
+  color: #16a34a;
+}
+
+.agyDangerText {
+  color: #dc2626;
+}
+
+.agyChecksBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  margin-bottom: 14px;
+}
+
+.agyChecksTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.agyChecksList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agyAccountCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agySubMeta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.agySuccessMeta {
+  font-size: 11px;
+  color: #16a34a;
+}
+
+.agyDangerMeta {
+  font-size: 11px;
+  color: #dc2626;
+}
+
+.agyRowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agyModalFilters {
+  display: grid;
+  grid-template-columns: 1fr 160px;
+  gap: 10px;
+}
+
+.agyModalToggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.agyCheckboxLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.agyNodePickerList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px;
+  background-color: var(--bg-secondary);
+}
+
+.agyNodeOption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-primary, transparent);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.agyNodeOptionSelected {
+  border-color: var(--color-primary, #2563eb);
+  background-color: rgba(59, 130, 246, 0.08);
+}
+
+.agyNodeOptionMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.agyNodeOptionBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

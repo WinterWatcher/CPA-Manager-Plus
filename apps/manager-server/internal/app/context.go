@@ -13,6 +13,7 @@ import (
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
 	accountactionsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/accountaction"
 	adminauthsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/adminauth"
+	agyproxysvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/agyproxy"
 	apikeyaliassvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/apikeyalias"
 	automationsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/automation"
 	bootstrapsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/bootstrap"
@@ -72,6 +73,7 @@ type Context struct {
 	QuotaCooldownRecoveryService   QuotaCooldownRecoveryService
 	ProxyService                   *proxysvc.Service
 	ProxyControlService            proxycontrolsvc.ProxyControl
+	AgyProxyService                *agyproxysvc.Service
 	PanelService                   *panelsvc.Service
 	AutomationRuntimeService       AutomationRuntimeService
 	DatabaseMaintenance            DatabaseMaintenanceStatusProvider
@@ -201,6 +203,7 @@ func fromExisting(
 			st,
 		),
 		ProxyControlService:      buildProxyControl(cfg),
+		AgyProxyService:          agyproxysvc.New(cfg.AgyProxy, managerConfigService),
 		PanelService:             panelsvc.New(cfg.PanelPath, embeddedPanel),
 		AutomationRuntimeService: runtimeService,
 	}

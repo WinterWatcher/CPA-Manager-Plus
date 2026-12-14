@@ -63,6 +63,7 @@ type Config struct {
 	AccountActionsEnvSet         bool
 	AccountActionsAutoEnvSet     bool
 	ProxyControl                 ProxyControlConfig
+	AgyProxy                     AgyProxyConfig
 }
 
 type ProxyControlConfig struct {
@@ -71,6 +72,16 @@ type ProxyControlConfig struct {
 	Token          string
 	TimeoutSeconds int
 	StateFile      string
+}
+
+// AgyProxyConfig configures per-account agy exit-IP proxy mux management.
+type AgyProxyConfig struct {
+	MuxConfigPath    string
+	MapFilePath      string
+	SubscriptionPath string
+	StateFilePath    string
+	PortStart        int
+	PortEnd          int
 }
 
 type LoadOptions struct {
@@ -110,6 +121,12 @@ type fileConfig struct {
 	ProxyControllerTokenFile      string   `json:"proxyControllerTokenFile,omitempty"`
 	ProxyControllerTimeoutSeconds int      `json:"proxyControllerTimeoutSeconds,omitempty"`
 	ProxySelectionStateFile       string   `json:"proxySelectionStateFile,omitempty"`
+	AgyProxyMuxConfigPath         string   `json:"agyProxyMuxConfigPath,omitempty"`
+	AgyProxyMapFilePath           string   `json:"agyProxyMapFilePath,omitempty"`
+	AgyProxySubscriptionPath      string   `json:"agyProxySubscriptionPath,omitempty"`
+	AgyProxyStateFilePath         string   `json:"agyProxyStateFilePath,omitempty"`
+	AgyProxyPortStart             int      `json:"agyProxyPortStart,omitempty"`
+	AgyProxyPortEnd               int      `json:"agyProxyPortEnd,omitempty"`
 }
 
 func Load() (Config, error) {
@@ -182,6 +199,24 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 	}
 	proxyStateFile := env("PROXY_SELECTION_STATE_FILE", proxyStateFileFallback)
 
+	agyMuxConfigPath := env("AGY_PROXY_MUX_CONFIG", resolveConfigPath(cfgFile.AgyProxyMuxConfigPath, cfgDir))
+	agyMapFileFallback := resolveConfigPath(cfgFile.AgyProxyMapFilePath, cfgDir)
+	if agyMapFileFallback == "" && agyMuxConfigPath != "" {
+		agyMapFileFallback = filepath.Join(filepath.Dir(agyMuxConfigPath), "account-proxies.conf")
+	}
+	agyMapFilePath := env("AGY_PROXY_MAP_FILE", agyMapFileFallback)
+	agySubscriptionPath := env("AGY_PROXY_SUBSCRIPTION_FILE", resolveConfigPath(cfgFile.AgyProxySubscriptionPath, cfgDir))
+	agyStateFileFallback := filepath.Join(dataDir, "agy-proxy-state.json")
+	if cfgFile.AgyProxyStateFilePath != "" {
+		agyStateFileFallback = resolveConfigPath(cfgFile.AgyProxyStateFilePath, cfgDir)
+	}
+	agyStateFilePath := env("AGY_PROXY_STATE_FILE", agyStateFileFallback)
+	agyPortStart := envInt("AGY_PROXY_PORT_START", intFallback(cfgFile.AgyProxyPortStart, 2401))
+	agyPortEnd := envInt("AGY_PROXY_PORT_END", intFallback(cfgFile.AgyProxyPortEnd, 2499))
+	if agyPortEnd < agyPortStart {
+		agyPortEnd = agyPortStart
+	}
+
 	return Config{
 		HTTPAddr:                     env("HTTP_ADDR", stringFallback(cfgFile.HTTPAddr, "0.0.0.0:18317")),
 		DataDir:                      dataDir,
@@ -236,6 +271,14 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 			Token:          proxyToken,
 			TimeoutSeconds: proxyTimeout,
 			StateFile:      proxyStateFile,
+		},
+		AgyProxy: AgyProxyConfig{
+			MuxConfigPath:    agyMuxConfigPath,
+			MapFilePath:      agyMapFilePath,
+			SubscriptionPath: agySubscriptionPath,
+			StateFilePath:    agyStateFilePath,
+			PortStart:        agyPortStart,
+			PortEnd:          agyPortEnd,
 		},
 	}, nil
 }

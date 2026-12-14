@@ -1,5 +1,12 @@
 import { apiClient } from './client';
 import type {
+  AgyAccountBinding,
+  AgyAutoAssignRequest,
+  AgyAutoAssignResult,
+  AgyBindingsOverview,
+  AgyBindRequest,
+  AgyCandidateNodesResponse,
+  AgyProbeRequest,
   HealthCheckRequest,
   HealthCheckResult,
   NodeFilterParams,
@@ -49,5 +56,32 @@ export const proxyControlApi = {
     return apiClient.get('/proxy/history', {
       params: { operation, page, page_size: pageSize },
     });
+  },
+
+  getAgyBindings: async (): Promise<AgyBindingsOverview> => {
+    return apiClient.get('/proxy/agy-bindings');
+  },
+
+  getAgyCandidateNodes: async (params?: {
+    include_incompatible?: boolean;
+    dedupe_server?: boolean;
+  }): Promise<AgyCandidateNodesResponse> => {
+    return apiClient.get('/proxy/agy-bindings/nodes', { params });
+  },
+
+  probeAgyBindings: async (req?: AgyProbeRequest): Promise<AgyBindingsOverview> => {
+    return apiClient.post('/proxy/agy-bindings/probe', req ?? {});
+  },
+
+  bindAgyAccount: async (account: string, req: AgyBindRequest): Promise<AgyAccountBinding> => {
+    return apiClient.put(`/proxy/agy-bindings/${encodeURIComponent(account)}`, req);
+  },
+
+  unbindAgyAccount: async (account: string): Promise<{ ok: boolean; account: string }> => {
+    return apiClient.delete(`/proxy/agy-bindings/${encodeURIComponent(account)}`);
+  },
+
+  autoAssignAgyBindings: async (req?: AgyAutoAssignRequest): Promise<AgyAutoAssignResult> => {
+    return apiClient.post('/proxy/agy-bindings/auto-assign', req ?? {});
   },
 };

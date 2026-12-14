@@ -10,6 +10,8 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { IconRefreshCw, IconRotateCcw, IconShieldCheck, IconTriangleAlert } from '@/components/ui/icons';
 import { useNotificationStore } from '@/stores';
 import { proxyControlApi } from '@/services/api/proxyControl';
+import { AgyProxyIsolationSection } from './AgyProxyIsolationSection';
+import { AgySecurityPanel } from './AgySecurityPanel';
 import type {
   HealthCheckResult,
   ProxyHistoryItem,
@@ -752,6 +754,12 @@ export function ProxyManagementPage() {
           </table>
         </div>
       </Card>
+
+      {/* AGY Per-Account Exit IP Isolation */}
+      <AgyProxyIsolationSection />
+
+      {/* AGY CLIProxyAPI Native Security Control Plane */}
+      <AgySecurityPanel />
 
       {/* Auto-selection Policy Form Card */}
       {policyDraft && (

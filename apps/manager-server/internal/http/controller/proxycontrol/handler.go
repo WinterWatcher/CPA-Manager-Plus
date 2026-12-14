@@ -1,9 +1,12 @@
 package proxycontrol
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -14,9 +17,20 @@ import (
 	proxycontrolsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/proxycontrol"
 )
 
+// AgyService defines operations for managing per-account agy exit-IP isolation.
+type AgyService interface {
+	Overview(ctx context.Context) (model.AgyBindingsOverview, error)
+	ListCandidateNodes(ctx context.Context, includeIncompatible bool, dedupeByServer bool) (model.AgyCandidateNodesResponse, error)
+	BindAccount(ctx context.Context, account string, req model.AgyBindRequest) (model.AgyAccountBinding, error)
+	UnbindAccount(ctx context.Context, account string) error
+	Probe(ctx context.Context, account string) (model.AgyBindingsOverview, error)
+	AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest) (model.AgyAutoAssignResult, error)
+}
+
 type Handler struct {
-	App     *app.Context
-	Service proxycontrolsvc.ProxyControl
+	App        *app.Context
+	Service    proxycontrolsvc.ProxyControl
+	AgyService AgyService
 }
 
 func (h *Handler) getService() proxycontrolsvc.ProxyControl {
@@ -27,6 +41,16 @@ func (h *Handler) getService() proxycontrolsvc.ProxyControl {
 		return h.App.ProxyControlService
 	}
 	return proxycontrolsvc.NewUnavailableProxyControl()
+}
+
+func (h *Handler) getAgyService() AgyService {
+	if h.AgyService != nil {
+		return h.AgyService
+	}
+	if h.App != nil && h.App.AgyProxyService != nil {
+		return h.App.AgyProxyService
+	}
+	return nil
 }
 
 func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +69,11 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	svc := h.getService()
 	ctx := r.Context()
+
+	if subPath == "/agy-bindings" || strings.HasPrefix(subPath, "/agy-bindings/") {
+		h.handleAgyBindings(w, r, subPath)
+		return
+	}
 
 	switch {
 	case (subPath == "" || subPath == "/status") && r.Method == http.MethodGet:
@@ -167,6 +196,121 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		response.MethodNotAllowed(w)
+	}
+}
+
+func (h *Handler) handleAgyBindings(w http.ResponseWriter, r *http.Request, subPath string) {
+	agySvc := h.getAgyService()
+	if agySvc == nil {
+		response.Error(w, http.StatusServiceUnavailable, model.ErrAgyProxyDisabled)
+		return
+	}
+	ctx := r.Context()
+
+	switch {
+	case subPath == "/agy-bindings" && r.Method == http.MethodGet:
+		ov, err := agySvc.Overview(ctx)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, ov)
+
+	case subPath == "/agy-bindings/nodes" && r.Method == http.MethodGet:
+		q := r.URL.Query()
+		includeIncompatible := q.Get("include_incompatible") == "true"
+		dedupeServer := true
+		if raw := strings.TrimSpace(q.Get("dedupe_server")); raw != "" {
+			dedupeServer = raw != "false" && raw != "0"
+		}
+		res, err := agySvc.ListCandidateNodes(ctx, includeIncompatible, dedupeServer)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, res)
+
+	case subPath == "/agy-bindings/probe" && r.Method == http.MethodPost:
+		var req model.AgyProbeRequest
+		if r.Body != nil {
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				response.Error(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		ov, err := agySvc.Probe(ctx, req.Account)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, ov)
+
+	case subPath == "/agy-bindings/auto-assign" && r.Method == http.MethodPost:
+		var req model.AgyAutoAssignRequest
+		if r.Body != nil {
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				response.Error(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		res, err := agySvc.AutoAssign(ctx, req)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, res)
+
+	case strings.HasPrefix(subPath, "/agy-bindings/"):
+		rawAcc := strings.TrimPrefix(subPath, "/agy-bindings/")
+		if rawAcc == "" || strings.Contains(rawAcc, "/") {
+			response.Error(w, http.StatusNotFound, model.ErrAgyInvalidAccount)
+			return
+		}
+		account, errUnescape := url.PathUnescape(rawAcc)
+		if errUnescape != nil {
+			response.Error(w, http.StatusBadRequest, model.ErrAgyInvalidAccount)
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			var req model.AgyBindRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				response.Error(w, http.StatusBadRequest, err)
+				return
+			}
+			binding, err := agySvc.BindAccount(ctx, account, req)
+			if err != nil {
+				writeAgyError(w, err)
+				return
+			}
+			response.JSON(w, http.StatusOK, binding)
+		case http.MethodDelete:
+			if err := agySvc.UnbindAccount(ctx, account); err != nil {
+				writeAgyError(w, err)
+				return
+			}
+			response.JSON(w, http.StatusOK, map[string]any{"ok": true, "account": account})
+		default:
+			response.MethodNotAllowed(w)
+		}
+
+	default:
+		response.MethodNotAllowed(w)
+	}
+}
+
+func writeAgyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, model.ErrAgyProxyDisabled):
+		response.Error(w, http.StatusServiceUnavailable, err)
+	case errors.Is(err, model.ErrAgyInvalidAccount):
+		response.Error(w, http.StatusBadRequest, err)
+	case errors.Is(err, model.ErrAgyNodeNotFound):
+		response.Error(w, http.StatusNotFound, err)
+	case errors.Is(err, model.ErrAgyPortConflict), errors.Is(err, model.ErrAgyNoAvailablePort):
+		response.Error(w, http.StatusConflict, err)
+	default:
+		response.Error(w, http.StatusInternalServerError, err)
 	}
 }
 

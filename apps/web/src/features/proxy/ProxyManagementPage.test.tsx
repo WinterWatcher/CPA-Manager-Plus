@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProxyManagementPage } from './ProxyManagementPage';
 import { Select } from '@/components/ui/Select';
 import { proxyControlApi } from '@/services/api/proxyControl';
-import type { ProxyNode, ProxyPolicy, ProxyStatus } from '@/types/proxyControl';
+import type {
+  AgyBindingsOverview,
+  AgyCandidateNodesResponse,
+  ProxyNode,
+  ProxyPolicy,
+  ProxyStatus,
+} from '@/types/proxyControl';
 
 const { showNotification } = vi.hoisted(() => ({ showNotification: vi.fn() }));
 
@@ -48,6 +54,23 @@ vi.mock('@/services/api/proxyControl', () => ({
     select: vi.fn(),
     rollback: vi.fn(),
     getHistory: vi.fn(),
+    getAgyBindings: vi.fn(),
+    getAgyCandidateNodes: vi.fn(),
+    probeAgyBindings: vi.fn(),
+    bindAgyAccount: vi.fn(),
+    unbindAgyAccount: vi.fn(),
+    autoAssignAgyBindings: vi.fn(),
+  },
+}));
+
+vi.mock('@/services/api/agySecurity', () => ({
+  agySecurityApi: {
+    getOverview: vi.fn().mockRejectedValue({ status: 404 }),
+    updateBinding: vi.fn(),
+    autoAssign: vi.fn(),
+    probe: vi.fn(),
+    updateSettings: vi.fn(),
+    setAccountDisabled: vi.fn(),
   },
 }));
 
@@ -164,6 +187,100 @@ const samplePolicy: ProxyPolicy = {
   allow_auto_rollback: true,
 };
 
+const sampleAgyOverview: AgyBindingsOverview = {
+  enabled: true,
+  mux_config_path: '/etc/agy-proxy-mux/config.json',
+  subscription_available: true,
+  summary: {
+    total_accounts: 2,
+    active_accounts: 2,
+    bound_accounts: 2,
+    unbound_active_accounts: 0,
+    unique_exit_ips: 2,
+    collision_count: 0,
+    healthy_count: 2,
+  },
+  hardening: {
+    available: true,
+    routing_strategy: 'round-robin',
+    mode: 'acp',
+    checks: [
+      { key: 'routing_strategy', label: 'Round-Robin Routing', passed: true, actual: 'round-robin', expected: 'round-robin' },
+      { key: 'sandbox', label: 'Terminal Sandbox', passed: true, actual: 'true', expected: 'true' },
+    ],
+  },
+  bindings: [
+    {
+      account: 'berggrenoram975',
+      auth_file_name: 'agy-berggrenoram975.json',
+      email: 'berggrenoram975@gmail.com',
+      disabled: false,
+      bound: true,
+      port: 2401,
+      proxy_url: 'http://127.0.0.1:2401',
+      node_tag: 'JP-TOK-05.ALL.ALL.1X.WS § 182',
+      node_display_name: 'JP-TOK-05.ALL.ALL.1X.WS § 182',
+      node_country: 'JP',
+      node_type: 'vless',
+      node_server: 'jp-tok-05.example.com',
+      exit_ip: '133.157.88.86',
+      ip_collision: false,
+      google_reachable: true,
+      google_latency_ms: 320,
+      port_listening: true,
+      health: 'healthy',
+    },
+    {
+      account: 'huaeoeua9o6k',
+      auth_file_name: 'agy-huaeoeua9o6k.json',
+      email: 'huaeoeua9o6k@gmail.com',
+      disabled: false,
+      bound: true,
+      port: 2405,
+      proxy_url: 'http://127.0.0.1:2405',
+      node_tag: 'SG-SGP-12.ALL.ALL.1X.WS § 112',
+      node_display_name: 'SG-SGP-12.ALL.ALL.1X.WS § 112',
+      node_country: 'SG',
+      node_type: 'vless',
+      node_server: 'sg-12.example.com',
+      exit_ip: '122.248.223.241',
+      ip_collision: false,
+      google_reachable: true,
+      google_latency_ms: 345,
+      port_listening: true,
+      health: 'healthy',
+    },
+  ],
+  updated_at: '2026-12-14T10:00:00Z',
+};
+
+const sampleAgyNodes: AgyCandidateNodesResponse = {
+  subscription_available: true,
+  total: 2,
+  items: [
+    {
+      tag: 'SG-SGP-10.ALL.ALL.1X.WS § 270',
+      display_name: 'SG-SGP-10.ALL.ALL.1X.WS § 270',
+      type: 'vless',
+      server: 'sg-10.example.com',
+      country: 'SG',
+      region: 'Singapore',
+      google_compatible: true,
+      in_use_by: [],
+    },
+    {
+      tag: 'JP-TOK-05.ALL.ALL.1X.WS § 182',
+      display_name: 'JP-TOK-05.ALL.ALL.1X.WS § 182',
+      type: 'vless',
+      server: 'jp-tok-05.example.com',
+      country: 'JP',
+      region: 'Tokyo',
+      google_compatible: true,
+      in_use_by: ['berggrenoram975'],
+    },
+  ],
+};
+
 const getText = (node: ReactTestInstance): string =>
   node.children.map((child) => (typeof child === 'string' ? child : getText(child))).join('');
 
@@ -196,6 +313,15 @@ describe('ProxyManagementPage UI', () => {
         },
       ],
       total: 1,
+    });
+    vi.mocked(proxyControlApi.getAgyBindings).mockResolvedValue(sampleAgyOverview);
+    vi.mocked(proxyControlApi.getAgyCandidateNodes).mockResolvedValue(sampleAgyNodes);
+    vi.mocked(proxyControlApi.probeAgyBindings).mockResolvedValue(sampleAgyOverview);
+    vi.mocked(proxyControlApi.bindAgyAccount).mockResolvedValue(sampleAgyOverview.bindings[0]);
+    vi.mocked(proxyControlApi.unbindAgyAccount).mockResolvedValue({ ok: true, account: 'berggrenoram975' });
+    vi.mocked(proxyControlApi.autoAssignAgyBindings).mockResolvedValue({
+      assigned: [],
+      overview: sampleAgyOverview,
     });
   });
 
@@ -434,5 +560,109 @@ describe('ProxyManagementPage UI', () => {
 
     const rootText = getText(renderer.root);
     expect(rootText).toContain('暂无符合条件的候选节点');
+  });
+
+  it('renders AGY per-account exit IP isolation, hardening checks, and triggers probe & bind', async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<ProxyManagementPage />);
+    });
+
+    const rootText = getText(renderer.root);
+    expect(rootText).toContain('AGY 账号独立出口 IP 隔离与安全基线');
+    expect(rootText).toContain('berggrenoram975');
+    expect(rootText).toContain('133.157.88.86');
+    expect(rootText).toContain('122.248.223.241');
+    expect(rootText).toContain('Round-Robin Routing');
+
+    // Trigger Probe All
+    const probeAllBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('检测全部出口 IP'));
+    expect(probeAllBtn).toBeDefined();
+
+    await act(async () => {
+      await probeAllBtn!.props.onClick();
+    });
+    expect(proxyControlApi.probeAgyBindings).toHaveBeenCalledWith({});
+
+    // Open Switch/Bind modal for first account
+    const switchNodeBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('切换节点'));
+    expect(switchNodeBtn).toBeDefined();
+
+    await act(async () => {
+      await switchNodeBtn!.props.onClick();
+    });
+
+    expect(proxyControlApi.getAgyCandidateNodes).toHaveBeenCalledWith({
+      include_incompatible: false,
+      dedupe_server: true,
+    });
+
+    // Pick SG-SGP-10 candidate and save
+    const sgCandidateBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('SG-SGP-10.ALL.ALL.1X.WS'));
+    expect(sgCandidateBtn).toBeDefined();
+
+    await act(async () => {
+      sgCandidateBtn!.props.onClick();
+    });
+
+    const saveBindBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('保存并生效'));
+    expect(saveBindBtn).toBeDefined();
+
+    await act(async () => {
+      await saveBindBtn!.props.onClick();
+    });
+
+    expect(proxyControlApi.bindAgyAccount).toHaveBeenCalledWith(
+      'berggrenoram975',
+      expect.objectContaining({
+        node_tag: 'SG-SGP-10.ALL.ALL.1X.WS § 270',
+        port: 2401,
+        probe_after_bind: true,
+        sync_auth_file: true,
+      })
+    );
+  });
+
+  it('displays IP collision warning and rebalance button when two accounts share an exit IP', async () => {
+    vi.mocked(proxyControlApi.getAgyBindings).mockResolvedValueOnce({
+      ...sampleAgyOverview,
+      summary: {
+        ...sampleAgyOverview.summary,
+        unique_exit_ips: 1,
+        collision_count: 2,
+      },
+      bindings: [
+        {
+          ...sampleAgyOverview.bindings[0],
+          ip_collision: true,
+          collision_with: ['huaeoeua9o6k'],
+          health: 'degraded',
+        },
+        {
+          ...sampleAgyOverview.bindings[1],
+          exit_ip: '133.157.88.86',
+          ip_collision: true,
+          collision_with: ['berggrenoram975'],
+          health: 'degraded',
+        },
+      ],
+    });
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<ProxyManagementPage />);
+    });
+
+    const rootText = getText(renderer.root);
+    expect(rootText).toContain('冲突:');
+    expect(rootText).toContain('重排碰撞 IP');
   });
 });
