@@ -305,10 +305,19 @@ func (r *repository) ReplaceAll(ctx context.Context, prices map[string]model.Mod
 		normalizedPrices[modelID] = price
 	}
 
+	now := time.Now().UnixMilli()
 	beforeRevision := model.ModelPriceStructureRevision(beforePrices)
 	afterRevision := model.ModelPriceStructureRevision(normalizedPrices)
-	if beforeRevision != afterRevision {
-		if err := usagepricing.VerifyRetainedPricingRebuildSourceTx(ctx, tx); err != nil {
+	changedKeys := model.StructurallyChangedModelPriceKeys(beforePrices, normalizedPrices)
+	if len(changedKeys) > 0 || beforeRevision != afterRevision {
+		if err := usagepricing.CheckAndAdvanceUnusedPriceStructureChangeTx(
+			ctx,
+			tx,
+			beforeRevision,
+			afterRevision,
+			changedKeys,
+			now,
+		); err != nil {
 			if errors.Is(err, usagepricing.ErrRetainedPricingHistoryIncomplete) {
 				return fmt.Errorf("%w: %v", ErrStructureChangeAfterRawDeletion, err)
 			}
@@ -349,7 +358,6 @@ func (r *repository) ReplaceAll(ctx context.Context, prices map[string]model.Mod
 	}
 	defer serviceTierStmt.Close()
 
-	now := time.Now().UnixMilli()
 	for modelID, price := range normalizedPrices {
 		if _, err := stmt.ExecContext(
 			ctx,
@@ -527,8 +535,16 @@ func (r *repository) UpsertSynced(ctx context.Context, prices map[string]model.M
 	}
 	beforeRevision := model.ModelPriceStructureRevision(beforePrices)
 	afterRevision := model.ModelPriceStructureRevision(afterPrices)
-	if beforeRevision != afterRevision {
-		if err := usagepricing.VerifyRetainedPricingRebuildSourceTx(ctx, tx); err != nil {
+	changedKeys := model.StructurallyChangedModelPriceKeys(beforePrices, afterPrices)
+	if len(changedKeys) > 0 || beforeRevision != afterRevision {
+		if err := usagepricing.CheckAndAdvanceUnusedPriceStructureChangeTx(
+			ctx,
+			tx,
+			beforeRevision,
+			afterRevision,
+			changedKeys,
+			now,
+		); err != nil {
 			if errors.Is(err, usagepricing.ErrRetainedPricingHistoryIncomplete) {
 				return model.ModelPriceSyncResult{}, fmt.Errorf("%w: %v", ErrStructureChangeAfterRawDeletion, err)
 			}
