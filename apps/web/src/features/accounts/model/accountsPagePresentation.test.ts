@@ -2,6 +2,11 @@ import type { TFunction } from 'i18next';
 import i18n from '@/i18n';
 import { describe, expect, it } from 'vitest';
 import type { MonitoringAccountHistoryItem } from '@/services/api';
+import { ANTIGRAVITY_CONFIG } from '@/components/quota';
+import { buildAntigravityQuotaGroups } from '@/utils/quota/builders';
+import { getQuotaCredentialStoreKey } from '@/utils/quota/credentialScope';
+import { buildAccountRows, type AccountQuotaStores } from './accountRows';
+import { buildAccountQuotaDisplayWindows } from './accountQuotaDisplayWindows';
 import {
   buildAntigravityQuotaMatrix,
   formatHistorySuccessRate,
@@ -1041,6 +1046,73 @@ describe('accountsPagePresentation', () => {
       expect(getQuotaWindowReadableLabel(makeQuotaWindow({ label: 'custom limit' }))).toBe(
         'Custom limit'
       );
+    });
+  });
+
+  describe('selectAccountQuotaMainListWindows real agy payload', () => {
+    it('selects all 4 windows for real agy /quota/fetch payload including Claude windows without resetTime', () => {
+      const file = {
+        name: 'agy-tackettedelaine.json',
+        type: 'agy',
+        provider: 'agy',
+        authIndex: '9b5830b633c4785d',
+        plan_type: 'pro',
+      };
+      const groups = buildAntigravityQuotaGroups({
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              {
+                window: 'weekly',
+                remainingFraction: 0.88,
+                resetTime: '2026-12-21T05:36:11Z',
+              },
+              {
+                window: '5h',
+                remainingFraction: 0.74,
+                resetTime: '2026-12-15T11:43:07Z',
+              },
+            ],
+          },
+          {
+            displayName: 'Claude and GPT models',
+            buckets: [
+              { window: 'weekly', remainingFraction: 1 },
+              { window: '5h', remainingFraction: 1 },
+            ],
+          },
+        ],
+      });
+      const state = ANTIGRAVITY_CONFIG.buildSuccessState(
+        { groups, quotaInventoryObserved: true, subscription: null, serverTimeOffsetMs: null },
+        file
+      );
+      const stores: AccountQuotaStores = {
+        antigravityQuota: { [getQuotaCredentialStoreKey(file)]: state },
+        claudeQuota: {},
+        codexQuota: {},
+        devinQuota: {},
+        kimiQuota: {},
+        metaQuota: {},
+        xaiQuota: {},
+      };
+      const [row] = buildAccountRows([file], stores);
+      const t = ((key: string) => key) as unknown as TFunction;
+      const windows = buildAccountQuotaDisplayWindows(row, {
+        stores,
+        translateQuotaWindowLabel: (label) => label || '',
+        t,
+      });
+
+      const selected = selectAccountQuotaMainListWindows(row, windows, 4);
+      expect(windows).toHaveLength(4);
+      expect(selected.map((window) => window.key)).toEqual([
+        'claude-and-gpt-models:claude-and-gpt-models-5h',
+        'gemini-models:gemini-models-5h',
+        'claude-and-gpt-models:claude-and-gpt-models-weekly',
+        'gemini-models:gemini-models-weekly',
+      ]);
     });
   });
 

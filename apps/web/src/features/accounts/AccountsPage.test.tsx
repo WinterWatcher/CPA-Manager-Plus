@@ -24615,4 +24615,96 @@ describe('AccountsPage replacement flows', () => {
       expect(selectSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('agy list quota auto-hydration', () => {
+    it('hydrates all enabled agy accounts on the page without aborting remaining rows on store update', async () => {
+      const agyFiles: AuthFileItem[] = [1, 2, 3, 4].map((index) => ({
+        name: `agy-user-${index}.json`,
+        type: 'agy',
+        provider: 'agy',
+        authIndex: `agy-auth-${index}`,
+        account: `user${index}@example.com`,
+        plan_type: 'pro',
+      }));
+      mocks.files = agyFiles;
+
+      let rendererRef: ReactTestRenderer | null = null;
+      mocks.quotaState.setAntigravityQuota.mockImplementation((updater: unknown) => {
+        const next =
+          typeof updater === 'function'
+            ? (updater as (prev: Record<string, unknown>) => Record<string, unknown>)(
+                mocks.quotaState.antigravityQuota
+              )
+            : (updater as Record<string, unknown>);
+        mocks.quotaState.antigravityQuota = next;
+        rendererRef?.update(<AccountsPage />);
+      });
+
+      const agSpy = vi.spyOn(ANTIGRAVITY_CONFIG, 'fetchQuota').mockImplementation(async (file) => ({
+        groups: [
+          {
+            id: 'gemini-models',
+            label: 'Gemini Models',
+            buckets: [
+              {
+                id: 'gemini-models-5h',
+                label: '5 Hour Limit',
+                window: '5h',
+                remainingFraction: 0.74,
+                resetTime: '2026-12-15T11:43:07Z',
+              },
+              {
+                id: 'gemini-models-weekly',
+                label: 'Weekly Limit',
+                window: 'weekly',
+                remainingFraction: 0.88,
+                resetTime: '2026-12-21T05:36:11Z',
+              },
+            ],
+          },
+          {
+            id: 'claude-and-gpt-models',
+            label: 'Claude and GPT models',
+            buckets: [
+              {
+                id: 'claude-and-gpt-models-5h',
+                label: '5 Hour Limit',
+                window: '5h',
+                remainingFraction: 1,
+              },
+              {
+                id: 'claude-and-gpt-models-weekly',
+                label: 'Weekly Limit',
+                window: 'weekly',
+                remainingFraction: 1,
+              },
+            ],
+          },
+        ],
+        quotaInventoryObserved: true,
+        subscription: null,
+        serverTimeOffsetMs: null,
+        authFileName: file.name,
+      }));
+
+      rendererRef = await renderAccountsPage();
+      await flushPromises();
+      await flushPromises();
+      await act(async () => {
+        rendererRef!.update(<AccountsPage />);
+      });
+
+      const calledNames = agSpy.mock.calls.map(([file]) => file.name).sort();
+      expect(calledNames).toEqual([
+        'agy-user-1.json',
+        'agy-user-2.json',
+        'agy-user-3.json',
+        'agy-user-4.json',
+      ]);
+
+      const pageText = treeText(rendererRef);
+      expect(pageText).not.toContain('accounts.quota_details_only');
+      expect(pageText).not.toContain('accounts.quota_source_none');
+    });
+  });
 });

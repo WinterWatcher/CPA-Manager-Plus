@@ -1859,6 +1859,17 @@ export function AccountsPage() {
   >(new Map());
   const codexResetCreditAutoFetchAttemptedSignaturesRef = useRef<Set<string>>(new Set());
   const autoHydratedAgyQuotaKeysRef = useRef<Set<string>>(new Set());
+  const agyAutoHydrateEpochRef = useRef(0);
+  const antigravityQuotaRef = useRef(baseQuotaStores.antigravityQuota);
+  antigravityQuotaRef.current = baseQuotaStores.antigravityQuota;
+  const refreshQuotaForRowRef = useRef<
+    | ((
+        row: AccountRow,
+        mode?: AccountQuotaRefreshMode,
+        syncCooldown?: boolean
+      ) => Promise<AccountQuotaRefreshOutcome>)
+    | null
+  >(null);
   const identityCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSortDropdownRef = useRef<HTMLDivElement | null>(null);
   const accountSortTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1924,6 +1935,7 @@ export function AccountsPage() {
     codexResetCreditDetailRequestsRef.current.clear();
     codexResetCreditAutoFetchAttemptedSignaturesRef.current.clear();
     autoHydratedAgyQuotaKeysRef.current.clear();
+    agyAutoHydrateEpochRef.current += 1;
     quotaRequestVersionsRef.current.forEach((version, key) => {
       quotaRequestVersionsRef.current.set(key, version + 1);
     });
@@ -7395,11 +7407,19 @@ export function AccountsPage() {
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>
     manualQuotaRefreshingKeys.has(getAccountQuotaRefreshKey(row));
 
+  refreshQuotaForRowRef.current = refreshQuotaForRow;
+
+  useEffect(() => {
+    return () => {
+      agyAutoHydrateEpochRef.current += 1;
+    };
+  }, [connectionFingerprint]);
+
   useEffect(() => {
     if (connectionStatus !== 'connected' || loading) return;
     const pendingRows = pageRows.filter((row) => {
       if (row.runtimeOnly || row.disabled || row.provider !== 'agy') return false;
-      if (getCredentialScopedQuotaState(baseQuotaStores.antigravityQuota, row.raw)) return false;
+      if (getCredentialScopedQuotaState(antigravityQuotaRef.current, row.raw)) return false;
       const attemptKey = `${connectionFingerprint}:${getQuotaCredentialStoreKey(row.raw)}`;
       if (autoHydratedAgyQuotaKeysRef.current.has(attemptKey)) return false;
       autoHydratedAgyQuotaKeysRef.current.add(attemptKey);
@@ -7407,23 +7427,15 @@ export function AccountsPage() {
     });
     if (pendingRows.length === 0) return;
 
-    let cancelled = false;
+    const runEpoch = agyAutoHydrateEpochRef.current;
     void mapWithConcurrency(pendingRows, 2, async (row) => {
-      if (cancelled) return;
-      await refreshQuotaForRow(row, 'summary', false);
+      if (agyAutoHydrateEpochRef.current !== runEpoch) return;
+      if (getCredentialScopedQuotaState(antigravityQuotaRef.current, row.raw)) return;
+      const refresh = refreshQuotaForRowRef.current;
+      if (!refresh) return;
+      await refresh(row, 'summary', false);
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    baseQuotaStores.antigravityQuota,
-    connectionFingerprint,
-    connectionStatus,
-    loading,
-    pageRows,
-    refreshQuotaForRow,
-  ]);
+  }, [connectionFingerprint, connectionStatus, loading, pageRows]);
 
   const cooldownDetailEpochRef = useRef(0);
   useLayoutEffect(() => {
