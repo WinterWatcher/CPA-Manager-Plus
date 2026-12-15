@@ -25,6 +25,10 @@ type AgyService interface {
 	UnbindAccount(ctx context.Context, account string) error
 	Probe(ctx context.Context, account string) (model.AgyBindingsOverview, error)
 	AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest) (model.AgyAutoAssignResult, error)
+	GetPolicy(ctx context.Context) (model.AgyProxyPolicy, error)
+	UpdatePolicy(ctx context.Context, req model.AgyProxyPolicy) (model.AgyProxyPolicy, error)
+	UpdateAccountRule(ctx context.Context, account string, rule model.AgyAccountProxyRule) (model.AgyProxyPolicy, error)
+	EvaluateFallback(ctx context.Context, req model.AgyFallbackRequest) (model.AgyFallbackResult, error)
 }
 
 type Handler struct {
@@ -259,6 +263,69 @@ func (h *Handler) handleAgyBindings(w http.ResponseWriter, r *http.Request, subP
 			return
 		}
 		response.JSON(w, http.StatusOK, res)
+
+	case subPath == "/agy-bindings/policy" && r.Method == http.MethodGet:
+		pol, err := agySvc.GetPolicy(ctx)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, pol)
+
+	case subPath == "/agy-bindings/policy" && r.Method == http.MethodPut:
+		var req model.AgyProxyPolicy
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			response.Error(w, http.StatusBadRequest, err)
+			return
+		}
+		pol, err := agySvc.UpdatePolicy(ctx, req)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, pol)
+
+	case subPath == "/agy-bindings/fallback" && r.Method == http.MethodPost:
+		var req model.AgyFallbackRequest
+		if r.Body != nil {
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				response.Error(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		res, err := agySvc.EvaluateFallback(ctx, req)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, res)
+
+	case strings.HasPrefix(subPath, "/agy-bindings/") && strings.HasSuffix(subPath, "/rule"):
+		if r.Method != http.MethodPut {
+			response.MethodNotAllowed(w)
+			return
+		}
+		rawAcc := strings.TrimSuffix(strings.TrimPrefix(subPath, "/agy-bindings/"), "/rule")
+		if rawAcc == "" || strings.Contains(rawAcc, "/") {
+			response.Error(w, http.StatusNotFound, model.ErrAgyInvalidAccount)
+			return
+		}
+		account, errUnescape := url.PathUnescape(rawAcc)
+		if errUnescape != nil {
+			response.Error(w, http.StatusBadRequest, model.ErrAgyInvalidAccount)
+			return
+		}
+		var rule model.AgyAccountProxyRule
+		if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
+			response.Error(w, http.StatusBadRequest, err)
+			return
+		}
+		pol, err := agySvc.UpdateAccountRule(ctx, account, rule)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, pol)
 
 	case strings.HasPrefix(subPath, "/agy-bindings/"):
 		rawAcc := strings.TrimPrefix(subPath, "/agy-bindings/")

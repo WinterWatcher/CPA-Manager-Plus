@@ -52,21 +52,26 @@ var (
 )
 
 type persistedProbeState struct {
-	ExitIP          string `json:"exit_ip,omitempty"`
-	GoogleReachable *bool  `json:"google_reachable,omitempty"`
-	GoogleLatencyMS *int   `json:"google_latency_ms,omitempty"`
-	LastCheckedAt   string `json:"last_checked_at,omitempty"`
-	LastError       string `json:"last_error,omitempty"`
+	ExitIP              string `json:"exit_ip,omitempty"`
+	GoogleReachable     *bool  `json:"google_reachable,omitempty"`
+	GoogleLatencyMS     *int   `json:"google_latency_ms,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
+	LastCheckedAt       string `json:"last_checked_at,omitempty"`
+	LastFallbackAt      string `json:"last_fallback_at,omitempty"`
+	LastError           string `json:"last_error,omitempty"`
 }
 
 type muxParsedBinding struct {
-	account    string
-	port       int
-	proxyURL   string
-	nodeTag    string
-	nodeServer string
-	nodeType   string
-	exitIP     string
+	account       string
+	port          int
+	proxyURL      string
+	nodeTag       string
+	nodeServer    string
+	nodeType      string
+	nodeCategory  string
+	nodeTransport string
+	domainGroup   string
+	exitIP        string
 }
 
 type subRawOutbound struct {
@@ -136,6 +141,8 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 	muxBindings, _, errMux := s.loadMuxStateLocked()
 	stateMap, _ := s.loadProbeStateLocked()
 	subNodes, subErr := s.loadSubscriptionOutboundsLocked()
+	pol := s.loadPolicyLocked()
+	history := s.loadFallbackHistoryLocked()
 	s.mu.Unlock()
 	if errMux != nil {
 		return model.AgyBindingsOverview{}, errMux
@@ -191,6 +198,9 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 			item.NodeTag = mb.nodeTag
 			item.NodeServer = mb.nodeServer
 			item.NodeType = mb.nodeType
+			item.NodeCategory = mb.nodeCategory
+			item.NodeTransport = mb.nodeTransport
+			item.DomainGroup = mb.domainGroup
 			item.ExitIP = mb.exitIP
 
 			if item.NodeTag == "" && mb.nodeServer != "" {
@@ -205,6 +215,15 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 					if item.NodeType == "" {
 						item.NodeType = matched.nodeType
 					}
+					if item.NodeCategory == "" {
+						item.NodeCategory = matched.candidate.Category
+					}
+					if item.NodeTransport == "" {
+						item.NodeTransport = matched.candidate.Transport
+					}
+					if item.DomainGroup == "" {
+						item.DomainGroup = matched.candidate.DomainGroup
+					}
 					if item.NodeServer == "" {
 						item.NodeServer = matched.server
 					}
@@ -212,6 +231,13 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 					display, country, _ := sanitizeNodeMeta(item.NodeTag)
 					item.NodeDisplayName = display
 					item.NodeCountry = country
+					if item.NodeCategory == "" {
+						cat, _, dg := classifyNodeMeta(item.NodeTag, item.NodeServer, nil)
+						item.NodeCategory = cat
+						if item.DomainGroup == "" {
+							item.DomainGroup = dg
+						}
+					}
 				}
 			}
 		}
@@ -221,8 +247,14 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 			}
 			item.GoogleReachable = ps.GoogleReachable
 			item.GoogleLatencyMS = ps.GoogleLatencyMS
+			item.ConsecutiveFailures = ps.ConsecutiveFailures
 			item.LastCheckedAt = ps.LastCheckedAt
+			item.LastFallbackAt = ps.LastFallbackAt
 			item.LastError = ps.LastError
+		}
+		if rule, ok := pol.AccountRules[acc]; ok {
+			rCopy := rule
+			item.Rule = &rCopy
 		}
 		bindings = append(bindings, item)
 	}
@@ -295,6 +327,8 @@ func (s *Service) Overview(ctx context.Context) (model.AgyBindingsOverview, erro
 		SubscriptionAvailable: subErr == nil && len(subNodes) > 0,
 		Summary:               summary,
 		Hardening:             hardening,
+		Policy:                pol,
+		FallbackHistory:       history,
 		Bindings:              bindings,
 		UpdatedAt:             time.Now().UTC().Format(time.RFC3339),
 	}, nil
@@ -309,6 +343,7 @@ func (s *Service) ListCandidateNodes(ctx context.Context, includeIncompatible bo
 	s.mu.Lock()
 	muxBindings, _, _ := s.loadMuxStateLocked()
 	subNodes, errSub := s.loadSubscriptionOutboundsLocked()
+	pol := s.loadPolicyLocked()
 	s.mu.Unlock()
 
 	if errSub != nil {
@@ -320,6 +355,11 @@ func (s *Service) ListCandidateNodes(ctx context.Context, includeIncompatible bo
 			}, nil
 		}
 		return model.AgyCandidateNodesResponse{}, errSub
+	}
+
+	standbySet := make(map[string]struct{}, len(pol.StandbyPool))
+	for _, t := range pol.StandbyPool {
+		standbySet[t] = struct{}{}
 	}
 
 	tagUsers := make(map[string][]string)
@@ -351,17 +391,23 @@ func (s *Service) ListCandidateNodes(ctx context.Context, includeIncompatible bo
 			}
 		}
 		for _, n := range byServer {
-			items = append(items, attachNodeUsage(n.candidate, tagUsers, serverUsers))
+			cand := attachNodeUsage(n.candidate, tagUsers, serverUsers)
+			_, cand.InStandbyPool = standbySet[cand.Tag]
+			items = append(items, cand)
 		}
 		for _, n := range noServer {
-			items = append(items, attachNodeUsage(n.candidate, tagUsers, serverUsers))
+			cand := attachNodeUsage(n.candidate, tagUsers, serverUsers)
+			_, cand.InStandbyPool = standbySet[cand.Tag]
+			items = append(items, cand)
 		}
 	} else {
 		for _, n := range subNodes {
 			if !includeIncompatible && !n.candidate.GoogleCompatible {
 				continue
 			}
-			items = append(items, attachNodeUsage(n.candidate, tagUsers, serverUsers))
+			cand := attachNodeUsage(n.candidate, tagUsers, serverUsers)
+			_, cand.InStandbyPool = standbySet[cand.Tag]
+			items = append(items, cand)
 		}
 	}
 
@@ -374,6 +420,11 @@ func (s *Service) ListCandidateNodes(ctx context.Context, includeIncompatible bo
 		rj := countryRankWithFallback(countryRank, items[j].Country)
 		if ri != rj {
 			return ri < rj
+		}
+		ci := categoryPriority(items[i].Category)
+		cj := categoryPriority(items[j].Category)
+		if ci != cj {
+			return ci < cj
 		}
 		ui := len(items[i].InUseBy) > 0
 		uj := len(items[j].InUseBy) > 0
@@ -591,10 +642,21 @@ func (s *Service) Probe(ctx context.Context, account string) (model.AgyBindingsO
 		s.mu.Lock()
 		stateMap, _ := s.loadProbeStateLocked()
 		latestBindings, _, errReload := s.loadMuxStateLocked()
+		applyProbeState := func(acc string, res persistedProbeState) {
+			prev := stateMap[acc]
+			res.LastFallbackAt = prev.LastFallbackAt
+			probeOK := normalizeExitIP(res.ExitIP) != "" && res.GoogleReachable != nil && *res.GoogleReachable
+			if probeOK {
+				res.ConsecutiveFailures = 0
+			} else {
+				res.ConsecutiveFailures = prev.ConsecutiveFailures + 1
+			}
+			stateMap[acc] = res
+		}
 		if errReload == nil {
 			mapChanged := false
 			for acc, res := range results {
-				stateMap[acc] = res
+				applyProbeState(acc, res)
 				if b, ok := latestBindings[acc]; ok && normalizeExitIP(res.ExitIP) != "" {
 					b.exitIP = strings.TrimSpace(res.ExitIP)
 					latestBindings[acc] = b
@@ -607,7 +669,7 @@ func (s *Service) Probe(ctx context.Context, account string) (model.AgyBindingsO
 			}
 		} else {
 			for acc, res := range results {
-				stateMap[acc] = res
+				applyProbeState(acc, res)
 			}
 			_ = s.saveProbeStateLocked(stateMap)
 		}
@@ -652,12 +714,20 @@ func (s *Service) AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest
 				continue
 			}
 			sort.Slice(group, func(i, j int) bool {
+				iLocked := group[i].Rule != nil && group[i].Rule.Locked
+				jLocked := group[j].Rule != nil && group[j].Rule.Locked
+				if iLocked != jLocked {
+					return iLocked
+				}
 				if group[i].Disabled != group[j].Disabled {
 					return !group[i].Disabled
 				}
 				return group[i].Account < group[j].Account
 			})
 			for _, b := range group[1:] {
+				if b.Rule != nil && b.Rule.Locked {
+					continue
+				}
 				if !b.Disabled || req.IncludeDisabled {
 					targetsMap[b.Account] = struct{}{}
 				}
@@ -685,17 +755,51 @@ func (s *Service) AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest
 		}
 	}
 
-	candidatesResp, err := s.ListCandidateNodes(ctx, false, true)
+	candidatesResp, err := s.ListCandidateNodes(ctx, false, !req.UseStandbyPoolFirst)
 	if err != nil {
 		return model.AgyAutoAssignResult{}, err
 	}
+	pol := overview.Policy
 	candidates := candidatesResp.Items
-	if len(req.PreferredCountries) > 0 {
-		rank := buildCountryRankMap(req.PreferredCountries)
-		sort.SliceStable(candidates, func(i, j int) bool {
-			return countryRankWithFallback(rank, candidates[i].Country) < countryRankWithFallback(rank, candidates[j].Country)
-		})
+
+	// Pre-sort by standby preference, country, category, protocol
+	reqCountries := normalizeStringSlice(req.PreferredCountries, true)
+	reqTypes := normalizeStringSlice(req.AllowedNodeTypes, false)
+	reqCategories := normalizeStringSlice(req.AllowedCategories, false)
+	reqExcluded := mergeStringSlicesUnique(pol.ExcludedDomains, req.ExcludedDomains)
+
+	standbyOrder := make(map[string]int, len(pol.StandbyPool))
+	for idx, tag := range pol.StandbyPool {
+		standbyOrder[tag] = idx
 	}
+	rankCountries := reqCountries
+	if len(rankCountries) == 0 {
+		rankCountries = pol.DefaultCountries
+	}
+	rank := buildCountryRankMap(rankCountries)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if req.UseStandbyPoolFirst {
+			si, okI := standbyOrder[candidates[i].Tag]
+			sj, okJ := standbyOrder[candidates[j].Tag]
+			if okI != okJ {
+				return okI
+			}
+			if okI && okJ && si != sj {
+				return si < sj
+			}
+		}
+		ri := countryRankWithFallback(rank, candidates[i].Country)
+		rj := countryRankWithFallback(rank, candidates[j].Country)
+		if ri != rj {
+			return ri < rj
+		}
+		ci := categoryPriority(candidates[i].Category)
+		cj := categoryPriority(candidates[j].Category)
+		if ci != cj {
+			return ci < cj
+		}
+		return candidates[i].Tag < candidates[j].Tag
+	})
 
 	assigned := make([]model.AgyAccountBinding, 0, len(targets))
 	skipped := make([]string, 0)
@@ -703,6 +807,25 @@ func (s *Service) AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest
 	triedTags := make(map[string]struct{})
 
 	for _, acc := range targets {
+		rule := pol.AccountRules[acc]
+		if rule.Locked {
+			skipped = append(skipped, acc)
+			continue
+		}
+		effCountries := reqCountries
+		if len(effCountries) == 0 {
+			effCountries = rule.PreferredCountries
+		}
+		effTypes := reqTypes
+		if len(effTypes) == 0 {
+			effTypes = rule.AllowedNodeTypes
+		}
+		effCategories := reqCategories
+		if len(effCategories) == 0 {
+			effCategories = rule.AllowedCategories
+		}
+		effExcluded := mergeStringSlicesUnique(reqExcluded, rule.ExcludedDomains)
+
 		var matched *model.AgyAccountBinding
 		var lastAccErr string
 		attempts := 0
@@ -720,6 +843,18 @@ func (s *Service) AutoAssign(ctx context.Context, req model.AgyAutoAssignRequest
 				}
 			}
 			if len(cand.InUseBy) > 0 {
+				continue
+			}
+			if len(effCountries) > 0 && !containsFold(effCountries, cand.Country) {
+				continue
+			}
+			if len(effTypes) > 0 && !containsFold(effTypes, cand.Type) {
+				continue
+			}
+			if len(effCategories) > 0 && !containsFold(effCategories, cand.Category) {
+				continue
+			}
+			if domainExcluded(cand, effExcluded) {
 				continue
 			}
 
@@ -1045,6 +1180,10 @@ func (s *Service) loadMuxDocumentAndBindingsLocked() (map[string]any, map[string
 			b.account = acc
 			b.nodeServer, _ = outMap["server"].(string)
 			b.nodeType, _ = outMap["type"].(string)
+			cat, tr, dg := classifyNodeMeta("", b.nodeServer, outMap)
+			b.nodeCategory = cat
+			b.nodeTransport = tr
+			b.domainGroup = dg
 			bindings[acc] = b
 		}
 	}
@@ -1062,6 +1201,18 @@ func (s *Service) loadMuxDocumentAndBindingsLocked() (map[string]any, map[string
 		}
 		b.exitIP = meta.exitIP
 		b.nodeTag = meta.nodeTag
+		if b.nodeTag != "" {
+			cat, tr, dg := classifyNodeMeta(b.nodeTag, b.nodeServer, nil)
+			if cat != "" {
+				b.nodeCategory = cat
+			}
+			if b.nodeTransport == "" {
+				b.nodeTransport = tr
+			}
+			if b.domainGroup == "" {
+				b.domainGroup = dg
+			}
+		}
 		bindings[acc] = b
 	}
 
@@ -1184,6 +1335,7 @@ func (s *Service) loadSubscriptionOutboundsLocked() ([]subRawOutbound, error) {
 		serverPort := asInt(ob["server_port"])
 		display, country, region := sanitizeNodeMeta(tag)
 		_, incompatible := incompatibleCountries[country]
+		category, transport, domainGroup := classifyNodeMeta(tag, server, ob)
 
 		out = append(out, subRawOutbound{
 			raw:        ob,
@@ -1195,6 +1347,9 @@ func (s *Service) loadSubscriptionOutboundsLocked() ([]subRawOutbound, error) {
 				Tag:              tag,
 				DisplayName:      display,
 				Type:             nodeType,
+				Category:         category,
+				Transport:        transport,
+				DomainGroup:      domainGroup,
 				Server:           server,
 				ServerPort:       serverPort,
 				Country:          country,
@@ -1596,6 +1751,9 @@ func sanitizeSingBoxOutbound(outbound map[string]any) {
 	if outbound == nil {
 		return
 	}
+	delete(outbound, "tls_fragment")
+	delete(outbound, "tls_record_fragment")
+	delete(outbound, "domain_resolver")
 	if tlsCfg, ok := outbound["tls"].(map[string]any); ok {
 		delete(tlsCfg, "tls_tricks")
 	}

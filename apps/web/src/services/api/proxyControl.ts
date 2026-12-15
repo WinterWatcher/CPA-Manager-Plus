@@ -1,12 +1,16 @@
 import { apiClient } from './client';
 import type {
   AgyAccountBinding,
+  AgyAccountProxyRule,
   AgyAutoAssignRequest,
   AgyAutoAssignResult,
   AgyBindingsOverview,
   AgyBindRequest,
   AgyCandidateNodesResponse,
+  AgyFallbackRequest,
+  AgyFallbackResult,
   AgyProbeRequest,
+  AgyProxyPolicy,
   HealthCheckRequest,
   HealthCheckResult,
   NodeFilterParams,
@@ -83,5 +87,24 @@ export const proxyControlApi = {
 
   autoAssignAgyBindings: async (req?: AgyAutoAssignRequest): Promise<AgyAutoAssignResult> => {
     return apiClient.post('/proxy/agy-bindings/auto-assign', req ?? {});
+  },
+
+  getAgyPolicy: async (): Promise<AgyProxyPolicy> => {
+    return apiClient.get('/proxy/agy-bindings/policy');
+  },
+
+  updateAgyPolicy: async (policy: AgyProxyPolicy): Promise<AgyProxyPolicy> => {
+    return apiClient.put('/proxy/agy-bindings/policy', policy);
+  },
+
+  updateAgyAccountRule: async (
+    account: string,
+    rule: AgyAccountProxyRule
+  ): Promise<AgyProxyPolicy> => {
+    return apiClient.put(`/proxy/agy-bindings/${encodeURIComponent(account)}/rule`, rule);
+  },
+
+  triggerAgyFallback: async (req?: AgyFallbackRequest): Promise<AgyFallbackResult> => {
+    return apiClient.post('/proxy/agy-bindings/fallback', req ?? {});
   },
 };

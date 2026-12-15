@@ -274,6 +274,9 @@ func runServer() {
 	serverResult := make(chan error, 1)
 	go serveHTTPServer(server, listener, stop, serverResult)
 	go serverApp.AppContext().UpdateCheckService.Run(ctx)
+	if serverApp.AppContext().AgyProxyService != nil && serverApp.AppContext().AgyProxyService.Enabled() {
+		serverApp.AppContext().AgyProxyService.StartWatchdog(ctx)
+	}
 	if err := serverApp.AppContext().UsageService.StartImportSessionCleanup(ctx); err != nil {
 		log.Printf("[startup] start usage import session cleanup: %v", err)
 	}

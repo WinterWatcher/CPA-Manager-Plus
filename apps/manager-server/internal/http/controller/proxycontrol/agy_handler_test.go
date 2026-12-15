@@ -16,15 +16,18 @@ import (
 )
 
 type stubAgyService struct {
-	overviewErr error
-	bindErr     error
-	unbindErr   error
-	lastAccount string
-	lastBindReq model.AgyBindRequest
-	lastProbe   string
-	lastAssign  model.AgyAutoAssignRequest
-	lastIncomp  bool
-	lastDedupe  bool
+	overviewErr  error
+	bindErr      error
+	unbindErr    error
+	lastAccount  string
+	lastBindReq  model.AgyBindRequest
+	lastProbe    string
+	lastAssign   model.AgyAutoAssignRequest
+	lastIncomp   bool
+	lastDedupe   bool
+	lastPolicy   model.AgyProxyPolicy
+	lastRule     model.AgyAccountProxyRule
+	lastFallback model.AgyFallbackRequest
 }
 
 func (s *stubAgyService) Overview(ctx context.Context) (model.AgyBindingsOverview, error) {
@@ -92,6 +95,31 @@ func (s *stubAgyService) AutoAssign(ctx context.Context, req model.AgyAutoAssign
 	s.lastAssign = req
 	ov, _ := s.Overview(ctx)
 	return model.AgyAutoAssignResult{Overview: ov}, nil
+}
+
+func (s *stubAgyService) GetPolicy(_ context.Context) (model.AgyProxyPolicy, error) {
+	return s.lastPolicy, nil
+}
+
+func (s *stubAgyService) UpdatePolicy(_ context.Context, req model.AgyProxyPolicy) (model.AgyProxyPolicy, error) {
+	s.lastPolicy = req
+	return req, nil
+}
+
+func (s *stubAgyService) UpdateAccountRule(_ context.Context, account string, rule model.AgyAccountProxyRule) (model.AgyProxyPolicy, error) {
+	s.lastAccount = account
+	s.lastRule = rule
+	if s.lastPolicy.AccountRules == nil {
+		s.lastPolicy.AccountRules = map[string]model.AgyAccountProxyRule{}
+	}
+	s.lastPolicy.AccountRules[account] = rule
+	return s.lastPolicy, nil
+}
+
+func (s *stubAgyService) EvaluateFallback(ctx context.Context, req model.AgyFallbackRequest) (model.AgyFallbackResult, error) {
+	s.lastFallback = req
+	ov, _ := s.Overview(ctx)
+	return model.AgyFallbackResult{DryRun: req.DryRun, Overview: ov}, nil
 }
 
 func newTestAgyHandler(t *testing.T, stub *stubAgyService) (*Handler, string) {
@@ -183,6 +211,40 @@ func TestAgyBindingsRoutes(t *testing.T) {
 		h.Handle(recD, reqD)
 		if recD.Code != http.StatusOK || stub.lastAccount != "bowedeen" {
 			t.Fatalf("delete code=%d account=%q", recD.Code, stub.lastAccount)
+		}
+	})
+
+	t.Run("policy, rule, and fallback routes", func(t *testing.T) {
+		reqPut := httptest.NewRequest(http.MethodPut, "/v0/management/proxy/agy-bindings/policy", bytes.NewBufferString(`{"auto_fallback_enabled":true,"default_countries":["US","SG"],"excluded_domains":["skyapp.me"]}`))
+		reqPut.Header.Set("Authorization", auth)
+		recPut := httptest.NewRecorder()
+		h.Handle(recPut, reqPut)
+		if recPut.Code != http.StatusOK || !stub.lastPolicy.AutoFallbackEnabled || len(stub.lastPolicy.ExcludedDomains) != 1 {
+			t.Fatalf("PUT policy code=%d policy=%#v", recPut.Code, stub.lastPolicy)
+		}
+
+		reqGet := httptest.NewRequest(http.MethodGet, "/v0/management/proxy/agy-bindings/policy", nil)
+		reqGet.Header.Set("Authorization", auth)
+		recGet := httptest.NewRecorder()
+		h.Handle(recGet, reqGet)
+		if recGet.Code != http.StatusOK {
+			t.Fatalf("GET policy code=%d", recGet.Code)
+		}
+
+		reqRule := httptest.NewRequest(http.MethodPut, "/v0/management/proxy/agy-bindings/mierzwavernita/rule", bytes.NewBufferString(`{"locked":true,"fallback_mode":"disabled","backup_nodes":["JP-TOK-05"]}`))
+		reqRule.Header.Set("Authorization", auth)
+		recRule := httptest.NewRecorder()
+		h.Handle(recRule, reqRule)
+		if recRule.Code != http.StatusOK || stub.lastAccount != "mierzwavernita" || !stub.lastRule.Locked {
+			t.Fatalf("PUT rule code=%d acc=%q rule=%#v", recRule.Code, stub.lastAccount, stub.lastRule)
+		}
+
+		reqFb := httptest.NewRequest(http.MethodPost, "/v0/management/proxy/agy-bindings/fallback", bytes.NewBufferString(`{"account":"berggrenoram975","dry_run":true}`))
+		reqFb.Header.Set("Authorization", auth)
+		recFb := httptest.NewRecorder()
+		h.Handle(recFb, reqFb)
+		if recFb.Code != http.StatusOK || stub.lastFallback.Account != "berggrenoram975" || !stub.lastFallback.DryRun {
+			t.Fatalf("POST fallback code=%d req=%#v", recFb.Code, stub.lastFallback)
 		}
 	})
 }

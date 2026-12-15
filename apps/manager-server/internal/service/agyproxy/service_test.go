@@ -371,3 +371,165 @@ func writeJSONTestFile(t *testing.T, path string, v any) {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
+
+func TestClassifyNodeMetaAndSanitizeSingBoxOutbound(t *testing.T) {
+	cat, tr, dg := classifyNodeMeta("US-LAX-01-CDN.ALL.ALL.1X.WS § 149", "us-lax-01-cdn.skyvpn.uk", map[string]any{
+		"type":      "vless",
+		"transport": map[string]any{"type": "ws"},
+	})
+	if cat != "cdn" || tr != "ws" || dg != "skyvpn.uk" {
+		t.Fatalf("got (%q, %q, %q), want (cdn, ws, skyvpn.uk)", cat, tr, dg)
+	}
+
+	catRes, trQuic, dgRes := classifyNodeMeta("JP-TOK-STATIC-RES", "jp-res.example.com", map[string]any{"type": "hysteria2"})
+	if catRes != "residential" || trQuic != "quic" || dgRes != "example.com" {
+		t.Fatalf("got (%q, %q, %q), want (residential, quic, example.com)", catRes, trQuic, dgRes)
+	}
+
+	ob := map[string]any{
+		"type":                "vless",
+		"tls_fragment":        map[string]any{"enabled": true},
+		"tls_record_fragment": false,
+		"domain_resolver":     "dns",
+		"tls": map[string]any{
+			"enabled":    true,
+			"tls_tricks": map[string]any{"mixedcase_sni": true},
+		},
+	}
+	sanitizeSingBoxOutbound(ob)
+	for _, k := range []string{"tls_fragment", "tls_record_fragment", "domain_resolver"} {
+		if _, ok := ob[k]; ok {
+			t.Fatalf("expected %s to be stripped", k)
+		}
+	}
+	if _, ok := ob["tls"].(map[string]any)["tls_tricks"]; ok {
+		t.Fatalf("expected tls.tls_tricks to be stripped")
+	}
+}
+
+func TestPolicyFallbackPriorityLockAndDryRun(t *testing.T) {
+	dir := t.TempDir()
+	muxPath := filepath.Join(dir, "config.json")
+	mapPath := filepath.Join(dir, "account-proxies.conf")
+	subPath := filepath.Join(dir, "subscription.json")
+	statePath := filepath.Join(dir, "state.json")
+
+	subPayload := map[string]any{
+		"outbounds": []map[string]any{
+			{"type": "vless", "tag": "JP-TOK-05.STATIC.RES § 182", "server": "jp05.skyvpn.uk", "server_port": 443, "uuid": "u0"},
+			{"type": "vless", "tag": "US-BAD-01 § 10", "server": "usbad.skyapp.me", "server_port": 443, "uuid": "u1"},
+			{"type": "hysteria2", "tag": "US-BACKUP-01 § 20", "server": "usbackup.skyvpn.uk", "server_port": 443, "password": "p1"},
+			{"type": "tuic", "tag": "SG-STANDBY-01 § 30", "server": "sgstandby.skyvpn.uk", "server_port": 443, "uuid": "u3"},
+			{"type": "vless", "tag": "US-FILTER-01 § 40", "server": "usfilter.skyvpn.me", "server_port": 443, "uuid": "u4"},
+		},
+	}
+	writeJSONTestFile(t, subPath, subPayload)
+	writeJSONTestFile(t, muxPath, map[string]any{
+		"log":       map[string]any{"level": "warn"},
+		"inbounds":  []any{},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
+		"route":     map[string]any{"rules": []any{}, "final": "direct"},
+	})
+
+	proxyPrimary := startMockHTTPProxy(t, "133.157.88.86", http.StatusOK)
+	defer proxyPrimary.Close()
+	proxyFail := startMockHTTPProxy(t, "1.1.1.1", http.StatusInternalServerError) // google_reachable = false -> failed
+	defer proxyFail.Close()
+
+	portA := extractURLPort(t, proxyPrimary.URL)
+	portB := extractURLPort(t, proxyFail.URL)
+	minP, maxP := portA, portB
+	if portB < minP {
+		minP, maxP = portB, portA
+	}
+
+	svc := New(config.AgyProxyConfig{
+		MuxConfigPath:    muxPath,
+		MapFilePath:      mapPath,
+		SubscriptionPath: subPath,
+		StateFilePath:    statePath,
+		PortStart:        minP,
+		PortEnd:          maxP,
+	}, nil)
+	svc.portWaitTimeout = 20 * time.Millisecond
+	svc.reloadGraceDelay = 0
+	svc.ipCheckURL = "http://ip-probe.test/ip"
+	svc.googleCheckURL = "http://google-probe.test/health"
+
+	ctx := context.Background()
+	probeTrue := true
+	syncFalse := false
+
+	// Bind alice (locked) and bob (failed)
+	if _, err := svc.BindAccount(ctx, "alice", model.AgyBindRequest{NodeTag: "JP-TOK-05.STATIC.RES § 182", Port: portA, ProbeAfterBind: &probeTrue, SyncAuthFile: &syncFalse}); err != nil {
+		t.Fatalf("bind alice: %v", err)
+	}
+	if _, err := svc.BindAccount(ctx, "bob", model.AgyBindRequest{NodeTag: "US-BAD-01 § 10", Port: portB, ProbeAfterBind: &probeTrue, SyncAuthFile: &syncFalse}); err != nil {
+		t.Fatalf("bind bob: %v", err)
+	}
+
+	_, err := svc.UpdatePolicy(ctx, model.AgyProxyPolicy{
+		AutoFallbackEnabled:   true,
+		ProbeIntervalSeconds:  120,
+		FailureThreshold:      1,
+		CooldownSeconds:       60,
+		FailClosed:            true,
+		DefaultFallbackMode:   "standby_then_filter",
+		DefaultCountries:      []string{"US", "SG"},
+		DefaultNodeTypes:      []string{"vless", "hysteria2"},
+		DefaultNodeCategories: []string{"direct"},
+		ExcludedDomains:       []string{"skyapp.me"},
+		StandbyPool:           []string{"SG-STANDBY-01 § 30"},
+		AccountRules: map[string]model.AgyAccountProxyRule{
+			"alice": {Locked: true, FallbackMode: "disabled"},
+			"bob":   {BackupNodes: []string{"US-BACKUP-01 § 20"}, PreferredCountries: []string{"US"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePolicy: %v", err)
+	}
+
+	// Dry-run fallback globally: alice must be skipped/ignored, bob must pick account backup US-BACKUP-01 § 20
+	resDry, err := svc.EvaluateFallback(ctx, model.AgyFallbackRequest{DryRun: true})
+	if err != nil {
+		t.Fatalf("EvaluateFallback dry-run: %v", err)
+	}
+	if len(resDry.Switched) != 1 || resDry.Switched[0].Account != "bob" || resDry.Switched[0].ToNodeTag != "US-BACKUP-01 § 20" || resDry.Switched[0].Source != "account_backup" {
+		t.Fatalf("unexpected dry-run result: %#v", resDry.Switched)
+	}
+
+	// Verify locked account is explicitly skipped when targeted directly even with Force=true
+	resLocked, err := svc.EvaluateFallback(ctx, model.AgyFallbackRequest{Account: "alice", Force: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("EvaluateFallback locked: %v", err)
+	}
+	if len(resLocked.Switched) != 0 || len(resLocked.Skipped) != 1 || !strings.Contains(resLocked.Skipped[0], "locked") {
+		t.Fatalf("expected alice to be locked & skipped, got switched=%#v skipped=%#v", resLocked.Switched, resLocked.Skipped)
+	}
+
+	// Clear bob's backup pool -> fallback must fall through to global_standby SG-STANDBY-01 § 30
+	if _, err := svc.UpdateAccountRule(ctx, "bob", model.AgyAccountProxyRule{PreferredCountries: []string{"US"}}); err != nil {
+		t.Fatalf("UpdateAccountRule: %v", err)
+	}
+	resStandby, err := svc.EvaluateFallback(ctx, model.AgyFallbackRequest{DryRun: true})
+	if err != nil {
+		t.Fatalf("EvaluateFallback standby: %v", err)
+	}
+	if len(resStandby.Switched) != 1 || resStandby.Switched[0].ToNodeTag != "SG-STANDBY-01 § 30" || resStandby.Switched[0].Source != "global_standby" {
+		t.Fatalf("expected global_standby SG-STANDBY-01 § 30, got %#v", resStandby.Switched)
+	}
+
+	// Set bob to standby_only with empty global standby -> must report none / error, never pick dynamic filter
+	_, _ = svc.UpdatePolicy(ctx, model.AgyProxyPolicy{
+		DefaultFallbackMode: "standby_only",
+		StandbyPool:         []string{},
+		AccountRules:        map[string]model.AgyAccountProxyRule{},
+	})
+	resNone, err := svc.EvaluateFallback(ctx, model.AgyFallbackRequest{Account: "bob", Force: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("EvaluateFallback standby_only empty: %v", err)
+	}
+	if len(resNone.Switched) != 1 || resNone.Switched[0].Success || resNone.Switched[0].Source != "none" {
+		t.Fatalf("expected none failure in standby_only mode, got %#v", resNone.Switched)
+	}
+}

@@ -12,30 +12,36 @@ var (
 
 // AgyAccountBinding represents the isolation, proxy binding, and probe status of an agy credential.
 type AgyAccountBinding struct {
-	Account         string   `json:"account"`
-	AuthFileName    string   `json:"auth_file_name"`
-	Email           string   `json:"email,omitempty"`
-	Disabled        bool     `json:"disabled"`
-	AuthStatus      string   `json:"auth_status,omitempty"`
-	StatusMessage   string   `json:"status_message,omitempty"`
-	AuthProxyURL    string   `json:"auth_proxy_url,omitempty"`
-	Bound           bool     `json:"bound"`
-	Port            int      `json:"port,omitempty"`
-	ProxyURL        string   `json:"proxy_url,omitempty"`
-	NodeTag         string   `json:"node_tag,omitempty"`
-	NodeDisplayName string   `json:"node_display_name,omitempty"`
-	NodeServer      string   `json:"node_server,omitempty"`
-	NodeType        string   `json:"node_type,omitempty"`
-	NodeCountry     string   `json:"node_country,omitempty"`
-	ExitIP          string   `json:"exit_ip,omitempty"`
-	IPCollision     bool     `json:"ip_collision"`
-	CollisionWith   []string `json:"collision_with,omitempty"`
-	GoogleReachable *bool    `json:"google_reachable,omitempty"`
-	GoogleLatencyMS *int     `json:"google_latency_ms,omitempty"`
-	PortListening   bool     `json:"port_listening"`
-	Health          string   `json:"health"` // healthy | degraded | failed | unbound | unknown
-	LastCheckedAt   string   `json:"last_checked_at,omitempty"`
-	LastError       string   `json:"last_error,omitempty"`
+	Account             string               `json:"account"`
+	AuthFileName        string               `json:"auth_file_name"`
+	Email               string               `json:"email,omitempty"`
+	Disabled            bool                 `json:"disabled"`
+	AuthStatus          string               `json:"auth_status,omitempty"`
+	StatusMessage       string               `json:"status_message,omitempty"`
+	AuthProxyURL        string               `json:"auth_proxy_url,omitempty"`
+	Bound               bool                 `json:"bound"`
+	Port                int                  `json:"port,omitempty"`
+	ProxyURL            string               `json:"proxy_url,omitempty"`
+	NodeTag             string               `json:"node_tag,omitempty"`
+	NodeDisplayName     string               `json:"node_display_name,omitempty"`
+	NodeServer          string               `json:"node_server,omitempty"`
+	NodeType            string               `json:"node_type,omitempty"`
+	NodeCategory        string               `json:"node_category,omitempty"`
+	NodeTransport       string               `json:"node_transport,omitempty"`
+	DomainGroup         string               `json:"domain_group,omitempty"`
+	NodeCountry         string               `json:"node_country,omitempty"`
+	ExitIP              string               `json:"exit_ip,omitempty"`
+	IPCollision         bool                 `json:"ip_collision"`
+	CollisionWith       []string             `json:"collision_with,omitempty"`
+	GoogleReachable     *bool                `json:"google_reachable,omitempty"`
+	GoogleLatencyMS     *int                 `json:"google_latency_ms,omitempty"`
+	PortListening       bool                 `json:"port_listening"`
+	Health              string               `json:"health"` // healthy | degraded | failed | unbound | unknown
+	ConsecutiveFailures int                  `json:"consecutive_failures"`
+	LastCheckedAt       string               `json:"last_checked_at,omitempty"`
+	LastFallbackAt      string               `json:"last_fallback_at,omitempty"`
+	LastError           string               `json:"last_error,omitempty"`
+	Rule                *AgyAccountProxyRule `json:"rule,omitempty"`
 }
 
 // AgyHardeningCheck represents a single hardening rule audit item parsed from CPA config.yaml.
@@ -81,6 +87,8 @@ type AgyBindingsOverview struct {
 	SubscriptionAvailable bool                `json:"subscription_available"`
 	Summary               AgyBindingsSummary  `json:"summary"`
 	Hardening             AgyHardeningAudit   `json:"hardening"`
+	Policy                AgyProxyPolicy      `json:"policy"`
+	FallbackHistory       []AgyFallbackEvent  `json:"fallback_history,omitempty"`
 	Bindings              []AgyAccountBinding `json:"bindings"`
 	UpdatedAt             string              `json:"updated_at"`
 }
@@ -90,11 +98,15 @@ type AgyCandidateNode struct {
 	Tag              string   `json:"tag"`
 	DisplayName      string   `json:"display_name"`
 	Type             string   `json:"type"`
+	Category         string   `json:"category"` // direct | cdn | residential | dedicated
+	Transport        string   `json:"transport,omitempty"`
+	DomainGroup      string   `json:"domain_group,omitempty"`
 	Server           string   `json:"server"`
 	ServerPort       int      `json:"server_port,omitempty"`
 	Country          string   `json:"country"`
 	Region           string   `json:"region"`
 	GoogleCompatible bool     `json:"google_compatible"`
+	InStandbyPool    bool     `json:"in_standby_pool"`
 	InUseBy          []string `json:"in_use_by,omitempty"`
 }
 
@@ -103,6 +115,71 @@ type AgyCandidateNodesResponse struct {
 	Items                 []AgyCandidateNode `json:"items"`
 	Total                 int                `json:"total"`
 	SubscriptionAvailable bool               `json:"subscription_available"`
+}
+
+// AgyAccountProxyRule defines per-account proxy binding constraints, locking, and backup pool.
+type AgyAccountProxyRule struct {
+	Locked             bool     `json:"locked"`
+	FallbackMode       string   `json:"fallback_mode,omitempty"` // inherit | disabled | standby_only | standby_then_filter
+	PreferredCountries []string `json:"preferred_countries,omitempty"`
+	AllowedNodeTypes   []string `json:"allowed_node_types,omitempty"`
+	AllowedCategories  []string `json:"allowed_categories,omitempty"`
+	ExcludedDomains    []string `json:"excluded_domains,omitempty"`
+	BackupNodes        []string `json:"backup_nodes,omitempty"`
+	PrimaryNodeTag     string   `json:"primary_node_tag,omitempty"`
+	Notes              string   `json:"notes,omitempty"`
+}
+
+// AgyProxyPolicy defines global fallback, standby pool, and node-selection policy for agy accounts.
+type AgyProxyPolicy struct {
+	AutoFallbackEnabled   bool                           `json:"auto_fallback_enabled"`
+	ProbeIntervalSeconds  int                            `json:"probe_interval_seconds"`
+	FailureThreshold      int                            `json:"failure_threshold"`
+	CooldownSeconds       int                            `json:"cooldown_seconds"`
+	FailClosed            bool                           `json:"fail_closed"`
+	DefaultFallbackMode   string                         `json:"default_fallback_mode"` // standby_then_filter | standby_only | disabled
+	DefaultCountries      []string                       `json:"default_countries,omitempty"`
+	DefaultNodeTypes      []string                       `json:"default_node_types,omitempty"`
+	DefaultNodeCategories []string                       `json:"default_node_categories,omitempty"`
+	ExcludedDomains       []string                       `json:"excluded_domains,omitempty"`
+	StandbyPool           []string                       `json:"standby_pool,omitempty"`
+	AccountRules          map[string]AgyAccountProxyRule `json:"account_rules,omitempty"`
+	UpdatedAt             string                         `json:"updated_at,omitempty"`
+}
+
+// AgyFallbackEvent records a fallback switch or dry-run evaluation.
+type AgyFallbackEvent struct {
+	ID          string `json:"id"`
+	Timestamp   string `json:"timestamp"`
+	Account     string `json:"account"`
+	Trigger     string `json:"trigger"` // manual | watchdog | probe
+	Reason      string `json:"reason"`
+	Source      string `json:"source"` // account_backup | global_standby | dynamic_filter | none
+	FromNodeTag string `json:"from_node_tag,omitempty"`
+	ToNodeTag   string `json:"to_node_tag,omitempty"`
+	FromExitIP  string `json:"from_exit_ip,omitempty"`
+	ToExitIP    string `json:"to_exit_ip,omitempty"`
+	DryRun      bool   `json:"dry_run"`
+	Success     bool   `json:"success"`
+	Error       string `json:"error,omitempty"`
+}
+
+// AgyFallbackRequest triggers fallback evaluation/execution for one or all unhealthy bound accounts.
+type AgyFallbackRequest struct {
+	Account string `json:"account,omitempty"`
+	DryRun  bool   `json:"dry_run"`
+	Force   bool   `json:"force"`
+	Trigger string `json:"trigger,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// AgyFallbackResult summarizes a fallback evaluation/execution pass.
+type AgyFallbackResult struct {
+	DryRun   bool                `json:"dry_run"`
+	Switched []AgyFallbackEvent  `json:"switched"`
+	Skipped  []string            `json:"skipped,omitempty"`
+	Errors   []string            `json:"errors,omitempty"`
+	Overview AgyBindingsOverview `json:"overview"`
 }
 
 // AgyBindRequest binds or switches an agy account's dedicated proxy node.
@@ -123,6 +200,10 @@ type AgyAutoAssignRequest struct {
 	RebalanceCollisions bool     `json:"rebalance_collisions"`
 	IncludeDisabled     bool     `json:"include_disabled"`
 	PreferredCountries  []string `json:"preferred_countries,omitempty"`
+	AllowedNodeTypes    []string `json:"allowed_node_types,omitempty"`
+	AllowedCategories   []string `json:"allowed_categories,omitempty"`
+	ExcludedDomains     []string `json:"excluded_domains,omitempty"`
+	UseStandbyPoolFirst bool     `json:"use_standby_pool_first"`
 }
 
 // AgyAutoAssignResult summarizes an auto-assignment pass.

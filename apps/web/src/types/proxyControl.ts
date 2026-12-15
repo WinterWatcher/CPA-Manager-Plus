@@ -160,6 +160,68 @@ export interface ProxyHistoryItem {
 }
 
 export type AgyBindingHealth = 'healthy' | 'degraded' | 'failed' | 'unbound' | 'unknown';
+export type AgyNodeCategory = 'direct' | 'cdn' | 'residential' | 'dedicated';
+export type AgyFallbackMode = 'inherit' | 'disabled' | 'standby_only' | 'standby_then_filter';
+
+export interface AgyAccountProxyRule {
+  locked: boolean;
+  fallback_mode?: AgyFallbackMode;
+  preferred_countries?: string[];
+  allowed_node_types?: string[];
+  allowed_categories?: string[];
+  excluded_domains?: string[];
+  backup_nodes?: string[];
+  primary_node_tag?: string;
+  notes?: string;
+}
+
+export interface AgyProxyPolicy {
+  auto_fallback_enabled: boolean;
+  probe_interval_seconds: number;
+  failure_threshold: number;
+  cooldown_seconds: number;
+  fail_closed: boolean;
+  default_fallback_mode: Exclude<AgyFallbackMode, 'inherit'>;
+  default_countries?: string[];
+  default_node_types?: string[];
+  default_node_categories?: string[];
+  excluded_domains?: string[];
+  standby_pool?: string[];
+  account_rules?: Record<string, AgyAccountProxyRule>;
+  updated_at?: string;
+}
+
+export interface AgyFallbackEvent {
+  id: string;
+  timestamp: string;
+  account: string;
+  trigger: string;
+  reason: string;
+  source: 'account_backup' | 'global_standby' | 'dynamic_filter' | 'none' | string;
+  from_node_tag?: string;
+  to_node_tag?: string;
+  from_exit_ip?: string;
+  to_exit_ip?: string;
+  dry_run: boolean;
+  success: boolean;
+  error?: string;
+}
+
+export interface AgyFallbackRequest {
+  account?: string;
+  dry_run?: boolean;
+  force?: boolean;
+  trigger?: string;
+  reason?: string;
+}
+
+export interface AgyFallbackResult {
+  dry_run: boolean;
+  switched: AgyFallbackEvent[];
+  skipped?: string[];
+  errors?: string[];
+  overview: AgyBindingsOverview;
+}
 
 export interface AgyAccountBinding {
   account: string;
@@ -176,6 +238,9 @@ export interface AgyAccountBinding {
   node_display_name?: string;
   node_server?: string;
   node_type?: string;
+  node_category?: AgyNodeCategory | string;
+  node_transport?: string;
+  domain_group?: string;
   node_country?: string;
   exit_ip?: string;
   ip_collision: boolean;
@@ -184,8 +249,11 @@ export interface AgyAccountBinding {
   google_latency_ms?: number;
   port_listening: boolean;
   health: AgyBindingHealth;
+  consecutive_failures?: number;
   last_checked_at?: string;
+  last_fallback_at?: string;
   last_error?: string;
+  rule?: AgyAccountProxyRule;
 }
 
 export interface AgyHardeningCheck {
@@ -227,6 +295,8 @@ export interface AgyBindingsOverview {
   subscription_available: boolean;
   summary: AgyBindingsSummary;
   hardening: AgyHardeningAudit;
+  policy?: AgyProxyPolicy;
+  fallback_history?: AgyFallbackEvent[];
   bindings: AgyAccountBinding[];
   updated_at: string;
 }
@@ -235,11 +305,15 @@ export interface AgyCandidateNode {
   tag: string;
   display_name: string;
   type: string;
+  category?: AgyNodeCategory | string;
+  transport?: string;
+  domain_group?: string;
   server: string;
   server_port?: number;
   country: string;
   region: string;
   google_compatible: boolean;
+  in_standby_pool?: boolean;
   in_use_by?: string[];
 }
 
@@ -264,6 +338,10 @@ export interface AgyAutoAssignRequest {
   rebalance_collisions?: boolean;
   include_disabled?: boolean;
   preferred_countries?: string[];
+  allowed_node_types?: string[];
+  allowed_categories?: string[];
+  excluded_domains?: string[];
+  use_standby_pool_first?: boolean;
 }
 
 export interface AgyAutoAssignResult {

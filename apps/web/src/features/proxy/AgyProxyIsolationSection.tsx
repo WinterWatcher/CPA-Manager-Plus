@@ -4,6 +4,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { IconRefreshCw, IconShieldCheck } from '@/components/ui/icons';
@@ -11,10 +12,95 @@ import { useNotificationStore } from '@/stores';
 import { proxyControlApi } from '@/services/api/proxyControl';
 import type {
   AgyAccountBinding,
+  AgyAccountProxyRule,
+  AgyAutoAssignRequest,
   AgyBindingsOverview,
   AgyCandidateNode,
+  AgyFallbackMode,
+  AgyFallbackResult,
+  AgyProxyPolicy,
 } from '@/types/proxyControl';
 import styles from './ProxyManagementPage.module.scss';
+
+const COUNTRY_PRESETS = ['US', 'SG', 'JP', 'DE', 'GB', 'CA', 'AU', 'KR', 'TW', 'NL', 'FR'];
+const TYPE_PRESETS = ['vless', 'hysteria2', 'tuic', 'vmess', 'trojan', 'shadowsocks'];
+const CATEGORY_PRESETS: Array<{ value: string; label: string }> = [
+  { value: 'direct', label: '直连' },
+  { value: 'residential', label: '住宅' },
+  { value: 'dedicated', label: '专线' },
+  { value: 'cdn', label: 'CDN' },
+];
+
+const CATEGORY_LABEL_MAP: Record<string, string> = {
+  direct: '直连',
+  residential: '住宅',
+  dedicated: '专线',
+  cdn: 'CDN',
+};
+
+const FALLBACK_MODE_LABEL_MAP: Record<string, string> = {
+  inherit: '继承全局',
+  disabled: '禁止切换',
+  standby_only: '仅限备用池',
+  standby_then_filter: '备用池优先 + 条件兜底',
+};
+
+const SOURCE_LABEL_MAP: Record<string, string> = {
+  account_backup: '账号备用池',
+  global_standby: '全局备用池',
+  dynamic_filter: '条件筛选池',
+  none: '无匹配节点',
+};
+
+const DEFAULT_POLICY: AgyProxyPolicy = {
+  auto_fallback_enabled: false,
+  probe_interval_seconds: 300,
+  failure_threshold: 2,
+  cooldown_seconds: 300,
+  fail_closed: true,
+  default_fallback_mode: 'standby_then_filter',
+  default_countries: ['US', 'SG', 'JP', 'DE', 'GB'],
+  default_node_types: ['vless', 'hysteria2', 'tuic'],
+  default_node_categories: ['direct', 'residential'],
+  excluded_domains: [],
+  standby_pool: [],
+  account_rules: {},
+};
+
+function parseCsvList(input: string, upper = false): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  input
+    .split(/[,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .forEach((raw) => {
+      const val = upper ? raw.toUpperCase() : raw.toLowerCase();
+      if (!seen.has(val)) {
+        seen.add(val);
+        out.push(val);
+      }
+    });
+  return out;
+}
+
+function toggleChip(list: string[] | undefined, value: string): string[] {
+  const current = list ?? [];
+  if (current.includes(value)) {
+    return current.filter((item) => item !== value);
+  }
+  return [...current, value];
+}
+
+function domainIsExcluded(node: AgyCandidateNode, excludedDomains: string[]): boolean {
+  if (excludedDomains.length === 0) return false;
+  const srv = (node.server || '').toLowerCase();
+  const grp = (node.domain_group || '').toLowerCase();
+  return excludedDomains.some((raw) => {
+    const d = raw.trim().toLowerCase();
+    return d && (grp === d || srv === d || srv.endsWith(`.${d}`) || srv.includes(d));
+  });
+}
 
 export function AgyProxyIsolationSection() {
   const { t } = useTranslation();
@@ -23,7 +109,6 @@ export function AgyProxyIsolationSection() {
   const [overview, setOverview] = useState<AgyBindingsOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [probingAccount, setProbingAccount] = useState<string | null>(null);
-  const [autoAssigning, setAutoAssigning] = useState(false);
 
   // Bind / Switch modal state
   const [bindTarget, setBindTarget] = useState<AgyAccountBinding | null>(null);
@@ -31,8 +116,11 @@ export function AgyProxyIsolationSection() {
   const [nodesLoading, setNodesLoading] = useState(false);
   const [includeIncompatible, setIncludeIncompatible] = useState(false);
   const [dedupeByServer, setDedupeByServer] = useState(true);
+  const [respectExcludedDomains, setRespectExcludedDomains] = useState(true);
   const [nodeSearch, setNodeSearch] = useState('');
   const [nodeCountryFilter, setNodeCountryFilter] = useState('ALL');
+  const [nodeTypeFilter, setNodeTypeFilter] = useState('ALL');
+  const [nodeCategoryFilter, setNodeCategoryFilter] = useState('ALL');
   const [selectedNodeTag, setSelectedNodeTag] = useState('');
   const [customPort, setCustomPort] = useState('');
   const [probeAfterBind, setProbeAfterBind] = useState(true);
@@ -41,6 +129,45 @@ export function AgyProxyIsolationSection() {
   // Unbind confirmation modal state
   const [unbindTarget, setUnbindTarget] = useState<AgyAccountBinding | null>(null);
   const [unbinding, setUnbinding] = useState(false);
+
+  // Global policy & standby pool modal state
+  const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<'policy' | 'history'>('policy');
+  const [policyDraft, setPolicyDraft] = useState<AgyProxyPolicy>(DEFAULT_POLICY);
+  const [excludedDomainsInput, setExcludedDomainsInput] = useState('');
+  const [standbySearch, setStandbySearch] = useState('');
+  const [standbyCountryFilter, setStandbyCountryFilter] = useState('ALL');
+  const [standbyTypeFilter, setStandbyTypeFilter] = useState('ALL');
+  const [standbyCategoryFilter, setStandbyCategoryFilter] = useState('ALL');
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  // Per-account rule modal state
+  const [ruleTarget, setRuleTarget] = useState<AgyAccountBinding | null>(null);
+  const [ruleDraft, setRuleDraft] = useState<AgyAccountProxyRule>({ locked: false, fallback_mode: 'inherit' });
+  const [ruleExcludedInput, setRuleExcludedInput] = useState('');
+  const [ruleBackupSearch, setRuleBackupSearch] = useState('');
+  const [ruleBackupCountry, setRuleBackupCountry] = useState('ALL');
+  const [savingRule, setSavingRule] = useState(false);
+
+  // Strategy Auto-Assign modal state
+  const [autoAssignModalOpen, setAutoAssignModalOpen] = useState(false);
+  const [autoAssignDraft, setAutoAssignDraft] = useState<AgyAutoAssignRequest>({
+    rebalance_collisions: true,
+    include_disabled: false,
+    preferred_countries: ['US', 'SG', 'JP'],
+    allowed_node_types: ['vless', 'hysteria2', 'tuic'],
+    allowed_categories: ['direct', 'residential'],
+    excluded_domains: [],
+    use_standby_pool_first: false,
+  });
+  const [autoAssignExcludedInput, setAutoAssignExcludedInput] = useState('');
+  const [autoAssigning, setAutoAssigning] = useState(false);
+
+  // Fallback evaluation/execution modal state
+  const [fallbackModalOpen, setFallbackModalOpen] = useState(false);
+  const [fallbackAccount, setFallbackAccount] = useState<string>('');
+  const [fallbackRunning, setFallbackRunning] = useState(false);
+  const [fallbackResult, setFallbackResult] = useState<AgyFallbackResult | null>(null);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -76,6 +203,12 @@ export function AgyProxyIsolationSection() {
     [showNotification]
   );
 
+  const ensureNodesLoaded = useCallback(async () => {
+    if (candidateNodes.length === 0) {
+      await loadCandidateNodes(false, false);
+    }
+  }, [candidateNodes.length, loadCandidateNodes]);
+
   const handleOpenBindModal = useCallback(
     (binding: AgyAccountBinding) => {
       setBindTarget(binding);
@@ -83,6 +216,9 @@ export function AgyProxyIsolationSection() {
       setCustomPort(binding.port ? String(binding.port) : '');
       setNodeSearch('');
       setNodeCountryFilter('ALL');
+      setNodeTypeFilter('ALL');
+      setNodeCategoryFilter('ALL');
+      setRespectExcludedDomains(true);
       setProbeAfterBind(true);
       void loadCandidateNodes(includeIncompatible, dedupeByServer);
     },
@@ -133,32 +269,195 @@ export function AgyProxyIsolationSection() {
     [showNotification, t]
   );
 
-  const handleAutoAssign = useCallback(
-    async (rebalanceCollisions: boolean) => {
-      setAutoAssigning(true);
+  const handleOpenPolicyModal = useCallback(() => {
+    const cur = overview?.policy ?? DEFAULT_POLICY;
+    setPolicyDraft({
+      ...DEFAULT_POLICY,
+      ...cur,
+      default_countries: cur.default_countries ?? [],
+      default_node_types: cur.default_node_types ?? [],
+      default_node_categories: cur.default_node_categories ?? [],
+      excluded_domains: cur.excluded_domains ?? [],
+      standby_pool: cur.standby_pool ?? [],
+    });
+    setExcludedDomainsInput((cur.excluded_domains ?? []).join(', '));
+    setStandbySearch('');
+    setStandbyCountryFilter('ALL');
+    setStandbyTypeFilter('ALL');
+    setStandbyCategoryFilter('ALL');
+    setPolicyTab('policy');
+    setPolicyModalOpen(true);
+    void loadCandidateNodes(false, false);
+  }, [loadCandidateNodes, overview?.policy]);
+
+  const handleSavePolicy = useCallback(async () => {
+    setSavingPolicy(true);
+    try {
+      const payload: AgyProxyPolicy = {
+        ...policyDraft,
+        excluded_domains: parseCsvList(excludedDomainsInput, false),
+      };
+      const saved = await proxyControlApi.updateAgyPolicy(payload);
+      setPolicyDraft(saved);
+      await loadOverview();
+      setPolicyModalOpen(false);
+      showNotification('代理策略与全局备用池已保存', 'success');
+    } catch (err: unknown) {
+      showNotification(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSavingPolicy(false);
+    }
+  }, [excludedDomainsInput, loadOverview, policyDraft, showNotification]);
+
+  const handleOpenRuleModal = useCallback(
+    (binding: AgyAccountBinding) => {
+      const existing = binding.rule ?? overview?.policy?.account_rules?.[binding.account];
+      setRuleTarget(binding);
+      setRuleDraft({
+        locked: existing?.locked ?? false,
+        fallback_mode: (existing?.fallback_mode as AgyFallbackMode) || 'inherit',
+        preferred_countries: existing?.preferred_countries ?? [],
+        allowed_node_types: existing?.allowed_node_types ?? [],
+        allowed_categories: existing?.allowed_categories ?? [],
+        excluded_domains: existing?.excluded_domains ?? [],
+        backup_nodes: existing?.backup_nodes ?? [],
+        primary_node_tag: existing?.primary_node_tag ?? binding.node_tag ?? '',
+        notes: existing?.notes ?? '',
+      });
+      setRuleExcludedInput((existing?.excluded_domains ?? []).join(', '));
+      setRuleBackupSearch('');
+      setRuleBackupCountry('ALL');
+      void ensureNodesLoaded();
+    },
+    [ensureNodesLoaded, overview?.policy?.account_rules]
+  );
+
+  const handleSaveRule = useCallback(async () => {
+    if (!ruleTarget) return;
+    setSavingRule(true);
+    try {
+      const payload: AgyAccountProxyRule = {
+        ...ruleDraft,
+        excluded_domains: parseCsvList(ruleExcludedInput, false),
+      };
+      await proxyControlApi.updateAgyAccountRule(ruleTarget.account, payload);
+      setRuleTarget(null);
+      await loadOverview();
+      showNotification(`${ruleTarget.account} 绑定策略与备用池已更新`, 'success');
+    } catch (err: unknown) {
+      showNotification(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSavingRule(false);
+    }
+  }, [loadOverview, ruleDraft, ruleExcludedInput, ruleTarget, showNotification]);
+
+  const handleOpenAutoAssignModal = useCallback(() => {
+    const pol = overview?.policy ?? DEFAULT_POLICY;
+    setAutoAssignDraft({
+      rebalance_collisions: true,
+      include_disabled: false,
+      preferred_countries: pol.default_countries ?? ['US', 'SG', 'JP'],
+      allowed_node_types: pol.default_node_types ?? ['vless', 'hysteria2', 'tuic'],
+      allowed_categories: pol.default_node_categories ?? ['direct', 'residential'],
+      excluded_domains: pol.excluded_domains ?? [],
+      use_standby_pool_first: (pol.standby_pool?.length ?? 0) > 0,
+    });
+    setAutoAssignExcludedInput((pol.excluded_domains ?? []).join(', '));
+    setAutoAssignModalOpen(true);
+  }, [overview?.policy]);
+
+  const handleExecuteAutoAssign = useCallback(async () => {
+    setAutoAssigning(true);
+    try {
+      const res = await proxyControlApi.autoAssignAgyBindings({
+        ...autoAssignDraft,
+        excluded_domains: parseCsvList(autoAssignExcludedInput, false),
+      });
+      setOverview(res.overview);
+      setAutoAssignModalOpen(false);
+      if (res.errors && res.errors.length > 0) {
+        showNotification(`已分配 ${res.assigned.length} 个账号，部分跳过/失败: ${res.errors[0]}`, 'warning');
+      } else {
+        showNotification(`已按策略分配 ${res.assigned.length} 个独立出口 IP`, 'success');
+      }
+    } catch (err: unknown) {
+      showNotification(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setAutoAssigning(false);
+    }
+  }, [autoAssignDraft, autoAssignExcludedInput, showNotification]);
+
+  const handleQuickRebalance = useCallback(async () => {
+    setAutoAssigning(true);
+    try {
+      const pol = overview?.policy ?? DEFAULT_POLICY;
+      const res = await proxyControlApi.autoAssignAgyBindings({
+        rebalance_collisions: true,
+        include_disabled: false,
+        preferred_countries: pol.default_countries,
+        allowed_node_types: pol.default_node_types,
+        allowed_categories: pol.default_node_categories,
+        excluded_domains: pol.excluded_domains,
+        use_standby_pool_first: (pol.standby_pool?.length ?? 0) > 0,
+      });
+      setOverview(res.overview);
+      showNotification(`已重排 ${res.assigned.length} 个碰撞账号`, res.errors && res.errors.length > 0 ? 'warning' : 'success');
+    } catch (err: unknown) {
+      showNotification(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setAutoAssigning(false);
+    }
+  }, [overview?.policy, showNotification]);
+
+  const handleOpenFallbackModal = useCallback(
+    async (account = '') => {
+      setFallbackAccount(account);
+      setFallbackResult(null);
+      setFallbackModalOpen(true);
+      setFallbackRunning(true);
       try {
-        const res = await proxyControlApi.autoAssignAgyBindings({
-          rebalance_collisions: rebalanceCollisions,
-          include_disabled: false,
+        const res = await proxyControlApi.triggerAgyFallback({
+          account: account || undefined,
+          dry_run: true,
+          force: Boolean(account),
+          reason: account ? 'manual_account_fallback_preview' : 'manual_global_fallback_preview',
         });
+        setFallbackResult(res);
+      } catch (err: unknown) {
+        showNotification(err instanceof Error ? err.message : String(err), 'error');
+      } finally {
+        setFallbackRunning(false);
+      }
+    },
+    [showNotification]
+  );
+
+  const handleRunFallback = useCallback(
+    async (dryRun: boolean) => {
+      setFallbackRunning(true);
+      try {
+        const res = await proxyControlApi.triggerAgyFallback({
+          account: fallbackAccount || undefined,
+          dry_run: dryRun,
+          force: Boolean(fallbackAccount),
+          reason: dryRun ? 'manual_dry_run' : 'manual_execute_fallback',
+        });
+        setFallbackResult(res);
         setOverview(res.overview);
-        if (res.errors && res.errors.length > 0) {
-          showNotification(res.errors[0], 'warning');
-        } else {
+        if (!dryRun) {
+          const okCount = res.switched.filter((ev) => ev.success).length;
           showNotification(
-            t('proxy_management.agy_auto_assign_success', {
-              defaultValue: `已分配 ${res.assigned.length} 个独立出口 IP`,
-            }),
-            'success'
+            okCount > 0 ? `Fallback 已执行：成功切换 ${okCount} 个账号` : 'Fallback 执行完成，无可切换账号或均失败',
+            res.errors && res.errors.length > 0 ? 'warning' : 'success'
           );
         }
       } catch (err: unknown) {
         showNotification(err instanceof Error ? err.message : String(err), 'error');
       } finally {
-        setAutoAssigning(false);
+        setFallbackRunning(false);
       }
     },
-    [showNotification, t]
+    [fallbackAccount, showNotification]
   );
 
   const handleConfirmBind = useCallback(async () => {
@@ -214,12 +513,35 @@ export function AgyProxyIsolationSection() {
       if (n.country) set.add(n.country.toUpperCase());
     });
     return [
-      { value: 'ALL', label: t('proxy_management.filter_all_countries') },
+      { value: 'ALL', label: '全部国家' },
       ...Array.from(set)
         .sort()
         .map((c) => ({ value: c, label: c })),
     ];
-  }, [candidateNodes, t]);
+  }, [candidateNodes]);
+
+  const modalTypeOptions = useMemo(() => {
+    const set = new Set<string>();
+    candidateNodes.forEach((n) => {
+      if (n.type) set.add(n.type.toLowerCase());
+    });
+    return [
+      { value: 'ALL', label: '全部协议' },
+      ...Array.from(set)
+        .sort()
+        .map((tp) => ({ value: tp, label: tp.toUpperCase() })),
+    ];
+  }, [candidateNodes]);
+
+  const modalCategoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: '全部类别' },
+      ...CATEGORY_PRESETS,
+    ],
+    []
+  );
+
+  const policyExcludedDomains = overview?.policy?.excluded_domains ?? [];
 
   const filteredCandidates = useMemo(() => {
     const q = nodeSearch.trim().toLowerCase();
@@ -227,15 +549,69 @@ export function AgyProxyIsolationSection() {
       if (nodeCountryFilter !== 'ALL' && n.country.toUpperCase() !== nodeCountryFilter) {
         return false;
       }
+      if (nodeTypeFilter !== 'ALL' && n.type.toLowerCase() !== nodeTypeFilter) {
+        return false;
+      }
+      if (nodeCategoryFilter !== 'ALL' && (n.category || 'direct').toLowerCase() !== nodeCategoryFilter) {
+        return false;
+      }
+      if (respectExcludedDomains && domainIsExcluded(n, policyExcludedDomains)) {
+        return false;
+      }
       if (!q) return true;
       return (
         n.display_name.toLowerCase().includes(q) ||
         n.tag.toLowerCase().includes(q) ||
         n.server.toLowerCase().includes(q) ||
+        n.country.toLowerCase().includes(q) ||
+        (n.domain_group || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    candidateNodes,
+    nodeCategoryFilter,
+    nodeCountryFilter,
+    nodeSearch,
+    nodeTypeFilter,
+    policyExcludedDomains,
+    respectExcludedDomains,
+  ]);
+
+  const standbyPoolCandidates = useMemo(() => {
+    const q = standbySearch.trim().toLowerCase();
+    return candidateNodes.filter((n) => {
+      if (standbyCountryFilter !== 'ALL' && n.country.toUpperCase() !== standbyCountryFilter) {
+        return false;
+      }
+      if (standbyTypeFilter !== 'ALL' && n.type.toLowerCase() !== standbyTypeFilter) {
+        return false;
+      }
+      if (standbyCategoryFilter !== 'ALL' && (n.category || 'direct').toLowerCase() !== standbyCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        n.tag.toLowerCase().includes(q) ||
+        n.server.toLowerCase().includes(q) ||
         n.country.toLowerCase().includes(q)
       );
     });
-  }, [candidateNodes, nodeCountryFilter, nodeSearch]);
+  }, [candidateNodes, standbyCategoryFilter, standbyCountryFilter, standbySearch, standbyTypeFilter]);
+
+  const ruleBackupCandidates = useMemo(() => {
+    const q = ruleBackupSearch.trim().toLowerCase();
+    return candidateNodes.filter((n) => {
+      if (ruleBackupCountry !== 'ALL' && n.country.toUpperCase() !== ruleBackupCountry) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        n.tag.toLowerCase().includes(q) ||
+        n.server.toLowerCase().includes(q) ||
+        n.country.toLowerCase().includes(q)
+      );
+    });
+  }, [candidateNodes, ruleBackupCountry, ruleBackupSearch]);
 
   if (loading) {
     return null;
@@ -246,6 +622,8 @@ export function AgyProxyIsolationSection() {
   }
 
   const { summary, hardening, bindings } = overview;
+  const policy = overview.policy ?? DEFAULT_POLICY;
+  const fallbackHistory = overview.fallback_history ?? [];
 
   return (
     <Card>
@@ -259,11 +637,19 @@ export function AgyProxyIsolationSection() {
           <p className={styles.subtitle}>
             {t('proxy_management.agy_section_subtitle', {
               defaultValue:
-                '为每个 Antigravity (agy) 账号分配独立 sing-box 本地出口端口与真实公网 IP，防止同 IP 关联封号。',
+                '为每个 Antigravity (agy) 账号绑定独立 sing-box 本地出口端口，支持按国家/协议/节点类型筛选、全局及账号级备用池与自动 Fallback。',
             })}
           </p>
         </div>
         <div className={styles.headerActions}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!overview.subscription_available}
+            onClick={handleOpenPolicyModal}
+          >
+            <span>策略与备用池</span>
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -277,13 +663,21 @@ export function AgyProxyIsolationSection() {
           </Button>
           <Button
             size="sm"
+            variant="secondary"
+            disabled={fallbackRunning || !overview.subscription_available}
+            onClick={() => handleOpenFallbackModal('')}
+          >
+            <span>Fallback 检查</span>
+          </Button>
+          <Button
+            size="sm"
             variant="primary"
             disabled={autoAssigning || !overview.subscription_available}
-            onClick={() => handleAutoAssign(false)}
+            onClick={handleOpenAutoAssignModal}
           >
             {autoAssigning ? <LoadingSpinner size={14} /> : <IconRefreshCw size={14} />}
             <span>
-              {t('proxy_management.agy_btn_auto_assign', { defaultValue: '自动分配独立 IP' })}
+              {t('proxy_management.agy_btn_auto_assign', { defaultValue: '按策略自动分配' })}
             </span>
           </Button>
           {summary.collision_count > 0 && (
@@ -291,11 +685,9 @@ export function AgyProxyIsolationSection() {
               size="sm"
               variant="danger"
               disabled={autoAssigning || !overview.subscription_available}
-              onClick={() => handleAutoAssign(true)}
+              onClick={handleQuickRebalance}
             >
-              <span>
-                {t('proxy_management.agy_btn_rebalance', { defaultValue: '重排碰撞 IP' })}
-              </span>
+              <span>重排碰撞 IP</span>
             </Button>
           )}
         </div>
@@ -304,29 +696,21 @@ export function AgyProxyIsolationSection() {
       {/* KPI Summary Strip */}
       <div className={styles.agySummaryRow}>
         <div className={styles.agyKpiBox}>
-          <span className={styles.agyKpiLabel}>
-            {t('proxy_management.agy_kpi_bound', { defaultValue: '已隔离 / 总账号' })}
-          </span>
+          <span className={styles.agyKpiLabel}>已隔离 / 总账号</span>
           <span className={styles.agyKpiValue}>
             {summary.bound_accounts} / {summary.total_accounts}
           </span>
         </div>
         <div className={styles.agyKpiBox}>
-          <span className={styles.agyKpiLabel}>
-            {t('proxy_management.agy_kpi_unique_ips', { defaultValue: '独立出口 IP 数' })}
-          </span>
+          <span className={styles.agyKpiLabel}>独立出口 IP 数</span>
           <span className={styles.agyKpiValue}>{summary.unique_exit_ips}</span>
         </div>
         <div className={styles.agyKpiBox}>
-          <span className={styles.agyKpiLabel}>
-            {t('proxy_management.agy_kpi_healthy', { defaultValue: 'Google 连通正常' })}
-          </span>
+          <span className={styles.agyKpiLabel}>Google 连通正常</span>
           <span className={styles.agyKpiValue}>{summary.healthy_count}</span>
         </div>
         <div className={styles.agyKpiBox}>
-          <span className={styles.agyKpiLabel}>
-            {t('proxy_management.agy_kpi_collisions', { defaultValue: 'IP 碰撞账号' })}
-          </span>
+          <span className={styles.agyKpiLabel}>IP 碰撞账号</span>
           <span
             className={`${styles.agyKpiValue} ${
               summary.collision_count > 0 ? styles.agyDangerText : styles.agySuccessText
@@ -336,25 +720,47 @@ export function AgyProxyIsolationSection() {
           </span>
         </div>
         <div className={styles.agyKpiBox}>
-          <span className={styles.agyKpiLabel}>
-            {t('proxy_management.agy_kpi_unbound_active', { defaultValue: '未隔离启用账号' })}
-          </span>
-          <span
-            className={`${styles.agyKpiValue} ${
-              summary.unbound_active_accounts > 0 ? styles.agyDangerText : styles.agySuccessText
-            }`}
-          >
-            {summary.unbound_active_accounts}
-          </span>
+          <span className={styles.agyKpiLabel}>全局备用池节点</span>
+          <span className={styles.agyKpiValue}>{policy.standby_pool?.length ?? 0}</span>
         </div>
+      </div>
+
+      {/* Active Policy Status Strip */}
+      <div className={styles.agyPolicyStrip}>
+        <div className={styles.agyPolicyPills}>
+          <span className={`${styles.healthPill} ${policy.auto_fallback_enabled ? styles.healthy : styles.unknown}`}>
+            自动 Fallback: {policy.auto_fallback_enabled ? `开启 (${policy.probe_interval_seconds}s / 连续${policy.failure_threshold}次失败)` : '仅手动'}
+          </span>
+          <span className={`${styles.healthPill} ${policy.fail_closed ? styles.healthy : styles.degraded}`}>
+            Fail-Closed: {policy.fail_closed ? '严格禁止串IP' : '宽松'}
+          </span>
+          <span className={styles.agySubMeta}>
+            默认模式: {FALLBACK_MODE_LABEL_MAP[policy.default_fallback_mode] || policy.default_fallback_mode}
+          </span>
+          {policy.default_countries && policy.default_countries.length > 0 && (
+            <span className={styles.agySubMeta}>国家: {policy.default_countries.join(',')}</span>
+          )}
+          {policy.default_node_types && policy.default_node_types.length > 0 && (
+            <span className={styles.agySubMeta}>协议: {policy.default_node_types.join(',')}</span>
+          )}
+          {policy.default_node_categories && policy.default_node_categories.length > 0 && (
+            <span className={styles.agySubMeta}>
+              类别: {policy.default_node_categories.map((c) => CATEGORY_LABEL_MAP[c] || c).join(',')}
+            </span>
+          )}
+          {policy.excluded_domains && policy.excluded_domains.length > 0 && (
+            <span className={styles.agyDangerMeta}>排除域名: {policy.excluded_domains.join(', ')}</span>
+          )}
+        </div>
+        <Button size="sm" variant="ghost" onClick={handleOpenPolicyModal}>
+          编辑策略 / 查看切换记录 ({fallbackHistory.length})
+        </Button>
       </div>
 
       {/* CPA Hardening Posture Checks */}
       {hardening.available && hardening.checks.length > 0 && (
         <div className={styles.agyChecksBar}>
-          <span className={styles.agyChecksTitle}>
-            {t('proxy_management.agy_hardening_title', { defaultValue: 'CPA 安全策略基线:' })}
-          </span>
+          <span className={styles.agyChecksTitle}>CPA 安全策略基线:</span>
           <div className={styles.agyChecksList}>
             {hardening.checks.map((chk) => (
               <span
@@ -374,134 +780,170 @@ export function AgyProxyIsolationSection() {
         <table className={styles.table}>
           <thead>
             <tr>
-              <th>{t('proxy_management.agy_col_account', { defaultValue: '账号 / 邮箱' })}</th>
-              <th>{t('proxy_management.agy_col_cred_status', { defaultValue: '凭证状态' })}</th>
-              <th>{t('proxy_management.agy_col_local_proxy', { defaultValue: '本地端口' })}</th>
-              <th>{t('proxy_management.agy_col_node', { defaultValue: '绑定节点' })}</th>
-              <th>{t('proxy_management.agy_col_exit_ip', { defaultValue: '实测出口 IP' })}</th>
-              <th>{t('proxy_management.agy_col_google', { defaultValue: 'Google 连通' })}</th>
+              <th>账号 / 邮箱</th>
+              <th>凭证状态</th>
+              <th>本地端口</th>
+              <th>绑定节点 (类别/协议)</th>
+              <th>实测出口 IP</th>
+              <th>Google 连通</th>
+              <th>策略 / 备用池</th>
               <th>{t('proxy_management.col_actions')}</th>
             </tr>
           </thead>
           <tbody>
-            {bindings.map((b) => (
-              <tr key={b.account}>
-                <td>
-                  <div className={styles.agyAccountCell}>
-                    <span className={styles.propValue}>{b.account}</span>
-                    {b.email && <span className={styles.agySubMeta}>{b.email}</span>}
-                  </div>
-                </td>
-                <td>
-                  <span
-                    className={`${styles.healthPill} ${
-                      b.disabled ? styles.unknown : styles.healthy
-                    }`}
-                  >
-                    {b.disabled
-                      ? t('proxy_management.agy_cred_disabled', { defaultValue: '已停用' })
-                      : t('proxy_management.agy_cred_active', { defaultValue: '启用中' })}
-                  </span>
-                </td>
-                <td>
-                  {b.bound ? (
+            {bindings.map((b) => {
+              const rule = b.rule;
+              const isLocked = Boolean(rule?.locked);
+              const modeLabel = rule?.fallback_mode
+                ? FALLBACK_MODE_LABEL_MAP[rule.fallback_mode] || rule.fallback_mode
+                : '继承全局';
+              const backupCount = rule?.backup_nodes?.length ?? 0;
+              return (
+                <tr key={b.account}>
+                  <td>
                     <div className={styles.agyAccountCell}>
-                      <code>{b.proxy_url || `http://127.0.0.1:${b.port}`}</code>
-                      <span
-                        className={
-                          b.port_listening ? styles.agySuccessMeta : styles.agyDangerMeta
-                        }
-                      >
-                        {b.port_listening ? 'listening' : 'down'}
-                      </span>
+                      <span className={styles.propValue}>{b.account}</span>
+                      {b.email && <span className={styles.agySubMeta}>{b.email}</span>}
                     </div>
-                  ) : (
-                    <span className={styles.agySubMeta}>—</span>
-                  )}
-                </td>
-                <td>
-                  {b.bound ? (
-                    <div className={styles.agyAccountCell}>
-                      <span>{b.node_display_name || b.node_tag || '—'}</span>
-                      <span className={styles.agySubMeta}>
-                        {[b.node_country, b.node_type, b.node_server].filter(Boolean).join(' · ')}
-                      </span>
-                    </div>
-                  ) : (
-                    <span className={styles.agySubMeta}>
-                      {t('proxy_management.agy_unbound', { defaultValue: '未绑定' })}
+                  </td>
+                  <td>
+                    <span className={`${styles.healthPill} ${b.disabled ? styles.unknown : styles.healthy}`}>
+                      {b.disabled ? '已停用' : '启用中'}
                     </span>
-                  )}
-                </td>
-                <td>
-                  {b.exit_ip ? (
-                    <div className={styles.agyAccountCell}>
-                      <code className={b.ip_collision ? styles.agyDangerText : undefined}>
-                        {b.exit_ip}
-                      </code>
-                      {b.ip_collision && b.collision_with && b.collision_with.length > 0 && (
-                        <span className={styles.agyDangerMeta}>
-                          {t('proxy_management.agy_collision_with', { defaultValue: '冲突:' })}{' '}
-                          {b.collision_with.join(', ')}
+                  </td>
+                  <td>
+                    {b.bound ? (
+                      <div className={styles.agyAccountCell}>
+                        <code>{b.proxy_url || `http://127.0.0.1:${b.port}`}</code>
+                        <span className={b.port_listening ? styles.agySuccessMeta : styles.agyDangerMeta}>
+                          {b.port_listening ? 'listening' : 'down'}
                         </span>
-                      )}
-                    </div>
-                  ) : (
-                    <span className={styles.agySubMeta}>—</span>
-                  )}
-                </td>
-                <td>
-                  <div className={styles.agyAccountCell}>
-                    <span className={`${styles.healthPill} ${styles[b.health] || styles.unknown}`}>
-                      {t(`proxy_management.agy_health_${b.health}`, { defaultValue: b.health })}
-                    </span>
-                    {typeof b.google_latency_ms === 'number' && b.google_latency_ms > 0 && (
-                      <span className={styles.agySubMeta}>{b.google_latency_ms} ms</span>
+                      </div>
+                    ) : (
+                      <span className={styles.agySubMeta}>—</span>
                     )}
-                    {b.last_error && <span className={styles.agyDangerMeta}>{b.last_error}</span>}
-                  </div>
-                </td>
-                <td>
-                  <div className={styles.agyRowActions}>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!b.bound || probingAccount !== null}
-                      onClick={() => handleProbe(b.account)}
-                    >
-                      {probingAccount === b.account ? (
-                        <LoadingSpinner size={14} />
-                      ) : (
-                        t('proxy_management.agy_btn_probe', { defaultValue: '检测' })
+                  </td>
+                  <td>
+                    {b.bound ? (
+                      <div className={styles.agyAccountCell}>
+                        <span>{b.node_display_name || b.node_tag || '—'}</span>
+                        <span className={styles.agySubMeta}>
+                          {[
+                            b.node_country,
+                            b.node_category ? CATEGORY_LABEL_MAP[b.node_category] || b.node_category : '',
+                            b.node_type,
+                            b.domain_group || b.node_server,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className={styles.agySubMeta}>未绑定</span>
+                    )}
+                  </td>
+                  <td>
+                    {b.exit_ip ? (
+                      <div className={styles.agyAccountCell}>
+                        <code className={b.ip_collision ? styles.agyDangerText : undefined}>
+                          {b.exit_ip}
+                        </code>
+                        {b.ip_collision && b.collision_with && b.collision_with.length > 0 && (
+                          <span className={styles.agyDangerMeta}>
+                            冲突: {b.collision_with.join(', ')}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className={styles.agySubMeta}>—</span>
+                    )}
+                  </td>
+                  <td>
+                    <div className={styles.agyAccountCell}>
+                      <span className={`${styles.healthPill} ${styles[b.health] || styles.unknown}`}>
+                        {t(`proxy_management.agy_health_${b.health}`, { defaultValue: b.health })}
+                      </span>
+                      {typeof b.google_latency_ms === 'number' && b.google_latency_ms > 0 && (
+                        <span className={styles.agySubMeta}>{b.google_latency_ms} ms</span>
                       )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!overview.subscription_available}
-                      onClick={() => handleOpenBindModal(b)}
-                    >
-                      {b.bound
-                        ? t('proxy_management.agy_btn_switch', { defaultValue: '切换节点' })
-                        : t('proxy_management.agy_btn_bind', { defaultValue: '绑定节点' })}
-                    </Button>
-                    {b.bound && (
+                      {(b.consecutive_failures ?? 0) > 0 && (
+                        <span className={styles.agyDangerMeta}>连续失败 {b.consecutive_failures} 次</span>
+                      )}
+                      {b.last_error && <span className={styles.agyDangerMeta}>{b.last_error}</span>}
+                    </div>
+                  </td>
+                  <td>
+                    <div className={styles.agyAccountCell}>
+                      <div className={styles.agyNodeOptionBadges}>
+                        {isLocked && (
+                          <span className={`${styles.healthPill} ${styles.healthy}`}>已锁定</span>
+                        )}
+                        <span className={`${styles.healthPill} ${styles.unknown}`}>{modeLabel}</span>
+                      </div>
+                      <span className={styles.agySubMeta}>
+                        {rule?.preferred_countries && rule.preferred_countries.length > 0
+                          ? `限:${rule.preferred_countries.join(',')} · `
+                          : ''}
+                        {rule?.allowed_categories && rule.allowed_categories.length > 0
+                          ? `${rule.allowed_categories.map((c) => CATEGORY_LABEL_MAP[c] || c).join(',')} · `
+                          : ''}
+                        专属备用: {backupCount}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <div className={styles.agyRowActions}>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        onClick={() => setUnbindTarget(b)}
+                        variant="secondary"
+                        disabled={!b.bound || probingAccount !== null}
+                        onClick={() => handleProbe(b.account)}
                       >
-                        {t('proxy_management.agy_btn_unbind', { defaultValue: '解绑' })}
+                        {probingAccount === b.account ? <LoadingSpinner size={14} /> : '检测'}
                       </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!overview.subscription_available}
+                        onClick={() => handleOpenBindModal(b)}
+                      >
+                        {b.bound ? '切换节点' : '绑定节点'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleOpenRuleModal(b)}
+                      >
+                        策略
+                      </Button>
+                      {b.bound && !isLocked && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!overview.subscription_available}
+                          onClick={() => handleOpenFallbackModal(b.account)}
+                        >
+                          Fallback
+                        </Button>
+                      )}
+                      {b.bound && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setUnbindTarget(b)}
+                        >
+                          解绑
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
             {bindings.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-tertiary)' }}>
-                  {t('proxy_management.agy_empty', { defaultValue: '未检测到 agy 账号或代理映射' })}
+                <td colSpan={8} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-tertiary)' }}>
+                  未检测到 agy 账号或代理映射
                 </td>
               </tr>
             )}
@@ -509,13 +951,12 @@ export function AgyProxyIsolationSection() {
         </table>
       </div>
 
-      {/* Bind / Switch Node Modal */}
+      {/* Bind / Switch Node Modal (Country / Type / Category / Domain filters) */}
       <Modal
         open={Boolean(bindTarget)}
         onClose={() => setBindTarget(null)}
-        title={t('proxy_management.agy_modal_bind_title', {
-          defaultValue: `为 ${bindTarget?.account ?? ''} 绑定独立出口节点`,
-        })}
+        title={`为 ${bindTarget?.account ?? ''} 绑定独立出口节点`}
+        width={720}
         footer={
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={() => setBindTarget(null)}>
@@ -526,19 +967,15 @@ export function AgyProxyIsolationSection() {
               disabled={!selectedNodeTag || bindingSaving}
               onClick={handleConfirmBind}
             >
-              {bindingSaving ? (
-                <LoadingSpinner size={16} />
-              ) : (
-                t('proxy_management.agy_modal_bind_confirm', { defaultValue: '保存并生效' })
-              )}
+              {bindingSaving ? <LoadingSpinner size={16} /> : '保存并生效'}
             </Button>
           </div>
         }
       >
         <div className={styles.modalContent}>
-          <div className={styles.agyModalFilters}>
+          <div className={styles.agyModalFilters4}>
             <Input
-              placeholder={t('proxy_management.filter_search_placeholder')}
+              placeholder="搜索节点名 / 域名 / 国家"
               value={nodeSearch}
               onChange={(e) => setNodeSearch(e.target.value)}
             />
@@ -546,7 +983,19 @@ export function AgyProxyIsolationSection() {
               value={nodeCountryFilter}
               onChange={(val) => setNodeCountryFilter(val)}
               options={modalCountryOptions}
-              ariaLabel={t('proxy_management.filter_all_countries')}
+              ariaLabel="筛选国家"
+            />
+            <Select
+              value={nodeTypeFilter}
+              onChange={(val) => setNodeTypeFilter(val)}
+              options={modalTypeOptions}
+              ariaLabel="筛选协议"
+            />
+            <Select
+              value={nodeCategoryFilter}
+              onChange={(val) => setNodeCategoryFilter(val)}
+              options={modalCategoryOptions}
+              ariaLabel="筛选节点类别"
             />
           </div>
 
@@ -557,10 +1006,17 @@ export function AgyProxyIsolationSection() {
                 checked={!includeIncompatible}
                 onChange={(e) => handleToggleIncompatible(!e.target.checked)}
               />
+              <span>仅显示 Google 兼容区 (排除 HK/CN/MO)</span>
+            </label>
+            <label className={styles.agyCheckboxLabel}>
+              <input
+                type="checkbox"
+                checked={respectExcludedDomains}
+                onChange={(e) => setRespectExcludedDomains(e.target.checked)}
+              />
               <span>
-                {t('proxy_management.agy_only_google_compat', {
-                  defaultValue: '仅显示 Google 兼容区域 (排除 HK/CN/MO)',
-                })}
+                隐藏策略排除域名
+                {policyExcludedDomains.length > 0 ? ` (${policyExcludedDomains.join(', ')})` : ''}
               </span>
             </label>
             <label className={styles.agyCheckboxLabel}>
@@ -569,9 +1025,7 @@ export function AgyProxyIsolationSection() {
                 checked={dedupeByServer}
                 onChange={(e) => handleToggleDedupe(e.target.checked)}
               />
-              <span>
-                {t('proxy_management.agy_dedupe_server', { defaultValue: '按服务器主机去重' })}
-              </span>
+              <span>按服务器主机去重</span>
             </label>
             <label className={styles.agyCheckboxLabel}>
               <input
@@ -579,19 +1033,13 @@ export function AgyProxyIsolationSection() {
                 checked={probeAfterBind}
                 onChange={(e) => setProbeAfterBind(e.target.checked)}
               />
-              <span>
-                {t('proxy_management.agy_probe_after_bind', {
-                  defaultValue: '绑定后立即检测出口 IP',
-                })}
-              </span>
+              <span>绑定后立即检测出口 IP</span>
             </label>
           </div>
 
           <Input
             type="number"
-            label={t('proxy_management.agy_port_label', {
-              defaultValue: '本地 HTTP 代理端口 (留空则自动分配)',
-            })}
+            label="本地 HTTP 代理端口 (留空则自动分配)"
             value={customPort}
             onChange={(e) => setCustomPort(e.target.value)}
           />
@@ -619,19 +1067,20 @@ export function AgyProxyIsolationSection() {
                     <div className={styles.agyNodeOptionMain}>
                       <strong>{node.display_name || node.tag}</strong>
                       <span className={styles.agySubMeta}>
-                        {node.country} · {node.type} · {node.server}
+                        {node.country} · {CATEGORY_LABEL_MAP[node.category || 'direct'] || node.category || 'direct'} ·{' '}
+                        {node.type.toUpperCase()} · {node.server}
                       </span>
                     </div>
                     <div className={styles.agyNodeOptionBadges}>
+                      {node.in_standby_pool && (
+                        <span className={`${styles.healthPill} ${styles.healthy}`}>全局备用池</span>
+                      )}
                       {!node.google_compatible && (
-                        <span className={`${styles.healthPill} ${styles.failed}`}>
-                          {t('proxy_management.agy_not_compat', { defaultValue: '非兼容区' })}
-                        </span>
+                        <span className={`${styles.healthPill} ${styles.failed}`}>非兼容区</span>
                       )}
                       {usedByOther.length > 0 && (
                         <span className={`${styles.healthPill} ${styles.degraded}`}>
-                          {t('proxy_management.agy_in_use_by', { defaultValue: '已占用:' })}{' '}
-                          {usedByOther.join(', ')}
+                          已占用: {usedByOther.join(', ')}
                         </span>
                       )}
                     </div>
@@ -641,10 +1090,757 @@ export function AgyProxyIsolationSection() {
             )}
             {!nodesLoading && filteredCandidates.length === 0 && (
               <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-tertiary)' }}>
-                {t('proxy_management.no_nodes_found')}
+                当前过滤条件下无匹配节点
               </div>
             )}
           </div>
+        </div>
+      </Modal>
+
+      {/* Global Policy, Standby Pool & History Modal */}
+      <Modal
+        open={policyModalOpen}
+        onClose={() => setPolicyModalOpen(false)}
+        title="AGY 代理全局策略、备用池与切换记录"
+        width={760}
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button variant="secondary" onClick={() => setPolicyModalOpen(false)}>
+              {t('proxy_management.modal_cancel')}
+            </Button>
+            {policyTab === 'policy' && (
+              <Button variant="primary" disabled={savingPolicy} onClick={handleSavePolicy}>
+                {savingPolicy ? <LoadingSpinner size={16} /> : '保存全局策略与备用池'}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          <div className={styles.agyTabs}>
+            <button
+              type="button"
+              className={`${styles.agyTabBtn} ${policyTab === 'policy' ? styles.agyTabBtnActive : ''}`}
+              onClick={() => setPolicyTab('policy')}
+            >
+              全局 Fallback 策略与备用池
+            </button>
+            <button
+              type="button"
+              className={`${styles.agyTabBtn} ${policyTab === 'history' ? styles.agyTabBtnActive : ''}`}
+              onClick={() => setPolicyTab('history')}
+            >
+              切换审计记录 ({fallbackHistory.length})
+            </button>
+          </div>
+
+          {policyTab === 'policy' ? (
+            <>
+              <div className={styles.agyFormSection}>
+                <div className={styles.toggleRow}>
+                  <div className={styles.toggleInfo}>
+                    <span className={styles.toggleTitle}>启用后台自动巡检与自动 Fallback</span>
+                    <span className={styles.toggleDesc}>
+                      按周期探测已启用且未锁定的账号出口；连续失败达到阈值时自动按「账号备用池 -&gt; 全局备用池 -&gt; 条件筛选池」切换
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    checked={policyDraft.auto_fallback_enabled}
+                    onChange={(v) => setPolicyDraft((p) => ({ ...p, auto_fallback_enabled: v }))}
+                    ariaLabel="启用自动 Fallback"
+                  />
+                </div>
+                <div className={styles.toggleRow}>
+                  <div className={styles.toggleInfo}>
+                    <span className={styles.toggleTitle}>Fail-Closed（严格禁止串用代理）</span>
+                    <span className={styles.toggleDesc}>
+                      仅当找不到独立可用节点时保留原配置告警，绝不共享或回退到其他账号 IP
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    checked={policyDraft.fail_closed}
+                    onChange={(v) => setPolicyDraft((p) => ({ ...p, fail_closed: v }))}
+                    ariaLabel="Fail-Closed"
+                  />
+                </div>
+                <div className={styles.agyFormGrid2}>
+                  <Input
+                    type="number"
+                    label="巡检周期 (秒, 30-3600)"
+                    value={String(policyDraft.probe_interval_seconds)}
+                    onChange={(e) =>
+                      setPolicyDraft((p) => ({
+                        ...p,
+                        probe_interval_seconds: parseInt(e.target.value || '300', 10) || 300,
+                      }))
+                    }
+                  />
+                  <Input
+                    type="number"
+                    label="触发 Fallback 连续失败阈值"
+                    value={String(policyDraft.failure_threshold)}
+                    onChange={(e) =>
+                      setPolicyDraft((p) => ({
+                        ...p,
+                        failure_threshold: parseInt(e.target.value || '2', 10) || 2,
+                      }))
+                    }
+                  />
+                  <Input
+                    type="number"
+                    label="同一账号切换冷却时间 (秒)"
+                    value={String(policyDraft.cooldown_seconds)}
+                    onChange={(e) =>
+                      setPolicyDraft((p) => ({
+                        ...p,
+                        cooldown_seconds: parseInt(e.target.value || '300', 10) || 0,
+                      }))
+                    }
+                  />
+                  <div>
+                    <div className={styles.agyFieldLabel} style={{ marginBottom: 6 }}>
+                      默认 Fallback 模式
+                    </div>
+                    <Select
+                      value={policyDraft.default_fallback_mode}
+                      onChange={(v) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          default_fallback_mode: v as AgyProxyPolicy['default_fallback_mode'],
+                        }))
+                      }
+                      options={[
+                        { value: 'standby_then_filter', label: '备用池优先 + 条件筛选兜底' },
+                        { value: 'standby_only', label: '仅从备用池选取' },
+                        { value: 'disabled', label: '禁用自动切换' },
+                      ]}
+                      ariaLabel="默认 Fallback 模式"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.agyFormSection}>
+                <span className={styles.agyFieldLabel}>默认允许 / 优先国家（空=不限）</span>
+                <div className={styles.agyChipGroup}>
+                  {COUNTRY_PRESETS.map((c) => {
+                    const active = (policyDraft.default_countries ?? []).includes(c);
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                        onClick={() =>
+                          setPolicyDraft((p) => ({
+                            ...p,
+                            default_countries: toggleChip(p.default_countries, c),
+                          }))
+                        }
+                      >
+                        {c}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span className={styles.agyFieldLabel}>默认允许协议类型（空=不限）</span>
+                <div className={styles.agyChipGroup}>
+                  {TYPE_PRESETS.map((tp) => {
+                    const active = (policyDraft.default_node_types ?? []).includes(tp);
+                    return (
+                      <button
+                        key={tp}
+                        type="button"
+                        className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                        onClick={() =>
+                          setPolicyDraft((p) => ({
+                            ...p,
+                            default_node_types: toggleChip(p.default_node_types, tp),
+                          }))
+                        }
+                      >
+                        {tp.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span className={styles.agyFieldLabel}>默认允许节点类别（空=不限）</span>
+                <div className={styles.agyChipGroup}>
+                  {CATEGORY_PRESETS.map((cat) => {
+                    const active = (policyDraft.default_node_categories ?? []).includes(cat.value);
+                    return (
+                      <button
+                        key={cat.value}
+                        type="button"
+                        className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                        onClick={() =>
+                          setPolicyDraft((p) => ({
+                            ...p,
+                            default_node_categories: toggleChip(p.default_node_categories, cat.value),
+                          }))
+                        }
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+                  <div style={{ flex: 1 }}>
+                    <Input
+                      label="全局排除域名（逗号分隔，例如 skyapp.me）"
+                      value={excludedDomainsInput}
+                      onChange={(e) => setExcludedDomainsInput(e.target.value)}
+                      placeholder="skyapp.me"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      const list = parseCsvList(excludedDomainsInput, false);
+                      if (!list.includes('skyapp.me')) {
+                        setExcludedDomainsInput([...list, 'skyapp.me'].join(', '));
+                      }
+                    }}
+                  >
+                    + 排除 skyapp.me
+                  </Button>
+                </div>
+              </div>
+
+              <div className={styles.agyFormSection}>
+                <span className={styles.agyFieldLabel}>
+                  全局备用节点池（已选 {policyDraft.standby_pool?.length ?? 0} 个，按优先级从上到下分配）
+                </span>
+                {(policyDraft.standby_pool?.length ?? 0) > 0 && (
+                  <div className={styles.agyStandbySelectedList}>
+                    {(policyDraft.standby_pool ?? []).map((tag, idx) => (
+                      <div key={tag} className={styles.agyStandbySelectedItem}>
+                        <span>
+                          #{idx + 1} <code>{tag}</code>
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setPolicyDraft((p) => ({
+                              ...p,
+                              standby_pool: (p.standby_pool ?? []).filter((x) => x !== tag),
+                            }))
+                          }
+                        >
+                          移除
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className={styles.agyModalFilters4}>
+                  <Input
+                    placeholder="搜索加入全局备用池的节点"
+                    value={standbySearch}
+                    onChange={(e) => setStandbySearch(e.target.value)}
+                  />
+                  <Select
+                    value={standbyCountryFilter}
+                    onChange={setStandbyCountryFilter}
+                    options={modalCountryOptions}
+                    ariaLabel="备用池国家筛选"
+                  />
+                  <Select
+                    value={standbyTypeFilter}
+                    onChange={setStandbyTypeFilter}
+                    options={modalTypeOptions}
+                    ariaLabel="备用池协议筛选"
+                  />
+                  <Select
+                    value={standbyCategoryFilter}
+                    onChange={setStandbyCategoryFilter}
+                    options={modalCategoryOptions}
+                    ariaLabel="备用池类别筛选"
+                  />
+                </div>
+                <div className={styles.agyNodePickerList} style={{ maxHeight: 170 }}>
+                  {standbyPoolCandidates.slice(0, 60).map((n) => {
+                    const selected = (policyDraft.standby_pool ?? []).includes(n.tag);
+                    return (
+                      <button
+                        key={n.tag}
+                        type="button"
+                        className={`${styles.agyNodeOption} ${
+                          selected ? styles.agyNodeOptionSelected : ''
+                        }`}
+                        onClick={() =>
+                          setPolicyDraft((p) => ({
+                            ...p,
+                            standby_pool: toggleChip(p.standby_pool, n.tag),
+                          }))
+                        }
+                      >
+                        <div className={styles.agyNodeOptionMain}>
+                          <strong>{n.display_name || n.tag}</strong>
+                          <span className={styles.agySubMeta}>
+                            {n.country} · {CATEGORY_LABEL_MAP[n.category || 'direct'] || n.category || 'direct'} ·{' '}
+                            {n.type.toUpperCase()} · {n.server}
+                          </span>
+                        </div>
+                        <span className={`${styles.healthPill} ${selected ? styles.healthy : styles.unknown}`}>
+                          {selected ? '已在备用池' : '+ 加入'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className={styles.agyFallbackList}>
+              {fallbackHistory.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-tertiary)' }}>
+                  暂无 Fallback 切换记录
+                </div>
+              ) : (
+                fallbackHistory.map((ev) => (
+                  <div key={ev.id} className={styles.agyFallbackRow}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>
+                        {ev.account} · {SOURCE_LABEL_MAP[ev.source] || ev.source}
+                      </strong>
+                      <span className={`${styles.healthPill} ${ev.success ? styles.healthy : styles.failed}`}>
+                        {ev.success ? '切换成功' : '切换失败'}
+                      </span>
+                    </div>
+                    <span className={styles.agySubMeta}>
+                      {ev.timestamp} · 触发: {ev.trigger} ({ev.reason})
+                    </span>
+                    <span>
+                      节点: <code>{ev.from_node_tag || '—'}</code> -&gt;{' '}
+                      <code>{ev.to_node_tag || '—'}</code>
+                      {ev.to_exit_ip ? ` (IP: ${ev.to_exit_ip})` : ''}
+                    </span>
+                    {ev.error && <span className={styles.agyDangerMeta}>{ev.error}</span>}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Per-Account Rule & Backup Pool Modal */}
+      <Modal
+        open={Boolean(ruleTarget)}
+        onClose={() => setRuleTarget(null)}
+        title={`账号 ${ruleTarget?.account ?? ''} 绑定策略与专属备用池`}
+        width={700}
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button variant="secondary" onClick={() => setRuleTarget(null)}>
+              {t('proxy_management.modal_cancel')}
+            </Button>
+            <Button variant="primary" disabled={savingRule} onClick={handleSaveRule}>
+              {savingRule ? <LoadingSpinner size={16} /> : '保存账号策略'}
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          <div className={styles.agyFormSection}>
+            <div className={styles.toggleRow}>
+              <div className={styles.toggleInfo}>
+                <span className={styles.toggleTitle}>锁定当前节点（禁止自动 Fallback 与碰撞重排）</span>
+                <span className={styles.toggleDesc}>
+                  适合独占静态住宅 IP（如 Ultra 账号 mierzwavernita），任何自动调度都不会挪动它
+                </span>
+              </div>
+              <ToggleSwitch
+                checked={ruleDraft.locked}
+                onChange={(v) => setRuleDraft((r) => ({ ...r, locked: v }))}
+                ariaLabel="锁定账号节点"
+              />
+            </div>
+
+            <div className={styles.agyFormGrid2}>
+              <div>
+                <div className={styles.agyFieldLabel} style={{ marginBottom: 6 }}>
+                  账号级 Fallback 策略
+                </div>
+                <Select
+                  value={ruleDraft.fallback_mode || 'inherit'}
+                  onChange={(v) =>
+                    setRuleDraft((r) => ({ ...r, fallback_mode: v as AgyFallbackMode }))
+                  }
+                  options={[
+                    { value: 'inherit', label: '继承全局策略' },
+                    { value: 'standby_then_filter', label: '备用池优先 + 条件筛选' },
+                    { value: 'standby_only', label: '仅从备用池切换' },
+                    { value: 'disabled', label: '禁止切换' },
+                  ]}
+                  ariaLabel="账号级 Fallback 策略"
+                />
+              </div>
+              <Input
+                label="备注 (可选)"
+                value={ruleDraft.notes ?? ''}
+                onChange={(e) => setRuleDraft((r) => ({ ...r, notes: e.target.value }))}
+                placeholder="例如: Ultra 独占静态住宅 IP"
+              />
+            </div>
+          </div>
+
+          <div className={styles.agyFormSection}>
+            <span className={styles.agyFieldLabel}>限定国家（不选则继承全局）</span>
+            <div className={styles.agyChipGroup}>
+              {COUNTRY_PRESETS.map((c) => {
+                const active = (ruleDraft.preferred_countries ?? []).includes(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setRuleDraft((r) => ({
+                        ...r,
+                        preferred_countries: toggleChip(r.preferred_countries, c),
+                      }))
+                    }
+                  >
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className={styles.agyFieldLabel}>限定协议类型（不选则继承全局）</span>
+            <div className={styles.agyChipGroup}>
+              {TYPE_PRESETS.map((tp) => {
+                const active = (ruleDraft.allowed_node_types ?? []).includes(tp);
+                return (
+                  <button
+                    key={tp}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setRuleDraft((r) => ({
+                        ...r,
+                        allowed_node_types: toggleChip(r.allowed_node_types, tp),
+                      }))
+                    }
+                  >
+                    {tp.toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className={styles.agyFieldLabel}>限定节点类别（不选则继承全局）</span>
+            <div className={styles.agyChipGroup}>
+              {CATEGORY_PRESETS.map((cat) => {
+                const active = (ruleDraft.allowed_categories ?? []).includes(cat.value);
+                return (
+                  <button
+                    key={cat.value}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setRuleDraft((r) => ({
+                        ...r,
+                        allowed_categories: toggleChip(r.allowed_categories, cat.value),
+                      }))
+                    }
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <Input
+              label="账号级额外排除域名（逗号分隔，与全局排除叠加）"
+              value={ruleExcludedInput}
+              onChange={(e) => setRuleExcludedInput(e.target.value)}
+              placeholder="skyapp.me"
+            />
+          </div>
+
+          <div className={styles.agyFormSection}>
+            <span className={styles.agyFieldLabel}>
+              账号专属备用节点池（最高优先级，已选 {ruleDraft.backup_nodes?.length ?? 0} 个）
+            </span>
+            {(ruleDraft.backup_nodes?.length ?? 0) > 0 && (
+              <div className={styles.agyStandbySelectedList}>
+                {(ruleDraft.backup_nodes ?? []).map((tag, idx) => (
+                  <div key={tag} className={styles.agyStandbySelectedItem}>
+                    <span>
+                      #{idx + 1} <code>{tag}</code>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setRuleDraft((r) => ({
+                          ...r,
+                          backup_nodes: (r.backup_nodes ?? []).filter((x) => x !== tag),
+                        }))
+                      }
+                    >
+                      移除
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className={styles.agyModalFilters}>
+              <Input
+                placeholder="搜索专属备用节点"
+                value={ruleBackupSearch}
+                onChange={(e) => setRuleBackupSearch(e.target.value)}
+              />
+              <Select
+                value={ruleBackupCountry}
+                onChange={setRuleBackupCountry}
+                options={modalCountryOptions}
+                ariaLabel="专属备用池国家"
+              />
+            </div>
+            <div className={styles.agyNodePickerList} style={{ maxHeight: 150 }}>
+              {ruleBackupCandidates.slice(0, 50).map((n) => {
+                const selected = (ruleDraft.backup_nodes ?? []).includes(n.tag);
+                return (
+                  <button
+                    key={n.tag}
+                    type="button"
+                    className={`${styles.agyNodeOption} ${
+                      selected ? styles.agyNodeOptionSelected : ''
+                    }`}
+                    onClick={() =>
+                      setRuleDraft((r) => ({
+                        ...r,
+                        backup_nodes: toggleChip(r.backup_nodes, n.tag),
+                      }))
+                    }
+                  >
+                    <div className={styles.agyNodeOptionMain}>
+                      <strong>{n.display_name || n.tag}</strong>
+                      <span className={styles.agySubMeta}>
+                        {n.country} · {CATEGORY_LABEL_MAP[n.category || 'direct'] || n.category || 'direct'} ·{' '}
+                        {n.type.toUpperCase()} · {n.server}
+                      </span>
+                    </div>
+                    <span className={`${styles.healthPill} ${selected ? styles.healthy : styles.unknown}`}>
+                      {selected ? '已加入' : '+ 添加'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Strategy Auto-Assign Modal */}
+      <Modal
+        open={autoAssignModalOpen}
+        onClose={() => setAutoAssignModalOpen(false)}
+        title="按条件策略自动分配独立出口 IP"
+        width={640}
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button variant="secondary" onClick={() => setAutoAssignModalOpen(false)}>
+              {t('proxy_management.modal_cancel')}
+            </Button>
+            <Button variant="primary" disabled={autoAssigning} onClick={handleExecuteAutoAssign}>
+              {autoAssigning ? <LoadingSpinner size={16} /> : '开始分配'}
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          <div className={styles.agyFormSection}>
+            <span className={styles.agyFieldLabel}>筛选国家</span>
+            <div className={styles.agyChipGroup}>
+              {COUNTRY_PRESETS.map((c) => {
+                const active = (autoAssignDraft.preferred_countries ?? []).includes(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setAutoAssignDraft((d) => ({
+                        ...d,
+                        preferred_countries: toggleChip(d.preferred_countries, c),
+                      }))
+                    }
+                  >
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className={styles.agyFieldLabel}>筛选协议类型</span>
+            <div className={styles.agyChipGroup}>
+              {TYPE_PRESETS.map((tp) => {
+                const active = (autoAssignDraft.allowed_node_types ?? []).includes(tp);
+                return (
+                  <button
+                    key={tp}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setAutoAssignDraft((d) => ({
+                        ...d,
+                        allowed_node_types: toggleChip(d.allowed_node_types, tp),
+                      }))
+                    }
+                  >
+                    {tp.toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className={styles.agyFieldLabel}>筛选节点类别</span>
+            <div className={styles.agyChipGroup}>
+              {CATEGORY_PRESETS.map((cat) => {
+                const active = (autoAssignDraft.allowed_categories ?? []).includes(cat.value);
+                return (
+                  <button
+                    key={cat.value}
+                    type="button"
+                    className={`${styles.agyChip} ${active ? styles.agyChipActive : ''}`}
+                    onClick={() =>
+                      setAutoAssignDraft((d) => ({
+                        ...d,
+                        allowed_categories: toggleChip(d.allowed_categories, cat.value),
+                      }))
+                    }
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <Input
+              label="排除域名（逗号分隔，例如 skyapp.me）"
+              value={autoAssignExcludedInput}
+              onChange={(e) => setAutoAssignExcludedInput(e.target.value)}
+            />
+          </div>
+
+          <div className={styles.agyModalToggles}>
+            <label className={styles.agyCheckboxLabel}>
+              <input
+                type="checkbox"
+                checked={Boolean(autoAssignDraft.use_standby_pool_first)}
+                onChange={(e) =>
+                  setAutoAssignDraft((d) => ({ ...d, use_standby_pool_first: e.target.checked }))
+                }
+              />
+              <span>优先从全局备用池分配</span>
+            </label>
+            <label className={styles.agyCheckboxLabel}>
+              <input
+                type="checkbox"
+                checked={Boolean(autoAssignDraft.rebalance_collisions)}
+                onChange={(e) =>
+                  setAutoAssignDraft((d) => ({ ...d, rebalance_collisions: e.target.checked }))
+                }
+              />
+              <span>自动重排 IP 碰撞账号（跳过已锁定账号）</span>
+            </label>
+            <label className={styles.agyCheckboxLabel}>
+              <input
+                type="checkbox"
+                checked={Boolean(autoAssignDraft.include_disabled)}
+                onChange={(e) =>
+                  setAutoAssignDraft((d) => ({ ...d, include_disabled: e.target.checked }))
+                }
+              />
+              <span>包含已停用账号</span>
+            </label>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Fallback Evaluation / Execution Modal */}
+      <Modal
+        open={fallbackModalOpen}
+        onClose={() => setFallbackModalOpen(false)}
+        title={fallbackAccount ? `账号 ${fallbackAccount} Fallback 切换` : '全量 Fallback 评估与执行'}
+        width={680}
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button variant="secondary" onClick={() => setFallbackModalOpen(false)}>
+              关闭
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={fallbackRunning}
+              onClick={() => handleRunFallback(true)}
+            >
+              重新演练 (Dry-Run)
+            </Button>
+            <Button
+              variant="primary"
+              disabled={fallbackRunning}
+              onClick={() => handleRunFallback(false)}
+            >
+              {fallbackRunning ? <LoadingSpinner size={16} /> : '确认执行 Fallback 切换'}
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          {fallbackRunning ? (
+            <div style={{ padding: 24, textAlign: 'center' }}>
+              <LoadingSpinner size={24} />
+            </div>
+          ) : fallbackResult ? (
+            <>
+              <div className={styles.agySubMeta}>
+                模式: {fallbackResult.dry_run ? '演练预检（未修改文件）' : '已执行生效'} ·
+                计划/切换: {fallbackResult.switched.length} · 跳过: {fallbackResult.skipped?.length ?? 0}
+              </div>
+              {fallbackResult.skipped && fallbackResult.skipped.length > 0 && (
+                <div className={styles.agyFormSection}>
+                  <span className={styles.agyFieldLabel}>已跳过账号:</span>
+                  <span className={styles.agySubMeta}>{fallbackResult.skipped.join(' | ')}</span>
+                </div>
+              )}
+              <div className={styles.agyFallbackList}>
+                {fallbackResult.switched.length === 0 ? (
+                  <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-tertiary)' }}>
+                    当前无失败或碰撞的未锁定账号需要 Fallback
+                  </div>
+                ) : (
+                  fallbackResult.switched.map((ev) => (
+                    <div key={ev.id} className={styles.agyFallbackRow}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong>
+                          {ev.account} ({SOURCE_LABEL_MAP[ev.source] || ev.source})
+                        </strong>
+                        <span className={`${styles.healthPill} ${ev.success ? styles.healthy : styles.failed}`}>
+                          {ev.success ? (ev.dry_run ? '拟切换' : '已切换') : '失败'}
+                        </span>
+                      </div>
+                      <span>
+                        <code>{ev.from_node_tag || '—'}</code> -&gt; <code>{ev.to_node_tag || '—'}</code>
+                        {ev.to_exit_ip ? ` (新IP: ${ev.to_exit_ip})` : ''}
+                      </span>
+                      {ev.error && <span className={styles.agyDangerMeta}>{ev.error}</span>}
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : null}
         </div>
       </Modal>
 
@@ -652,27 +1848,21 @@ export function AgyProxyIsolationSection() {
       <Modal
         open={Boolean(unbindTarget)}
         onClose={() => setUnbindTarget(null)}
-        title={t('proxy_management.agy_modal_unbind_title', { defaultValue: '确认解除代理绑定' })}
+        title="确认解除代理绑定"
         footer={
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <Button variant="secondary" onClick={() => setUnbindTarget(null)}>
               {t('proxy_management.modal_cancel')}
             </Button>
             <Button variant="danger" disabled={unbinding} onClick={handleConfirmUnbind}>
-              {unbinding ? (
-                <LoadingSpinner size={16} />
-              ) : (
-                t('proxy_management.agy_btn_unbind', { defaultValue: '解绑' })
-              )}
+              {unbinding ? <LoadingSpinner size={16} /> : '解绑'}
             </Button>
           </div>
         }
       >
         <div className={styles.modalContent}>
           <p>
-            {t('proxy_management.agy_modal_unbind_desc', {
-              defaultValue: `确定移除 ${unbindTarget?.account ?? ''} 的独立本地代理监听端口与绑定记录吗？`,
-            })}
+            确定移除 {unbindTarget?.account ?? ''} 的独立本地代理监听端口与绑定记录吗？
           </p>
         </div>
       </Modal>
