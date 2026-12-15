@@ -284,6 +284,16 @@ const sampleAgyNodes: AgyCandidateNodesResponse = {
 const getText = (node: ReactTestInstance): string =>
   node.children.map((child) => (typeof child === 'string' ? child : getText(child))).join('');
 
+const switchTab = async (renderer: ReactTestRenderer, label: string) => {
+  const tabBtn = renderer.root
+    .findAllByType('button')
+    .find((b) => b.props.role === 'tab' && getText(b).includes(label));
+  expect(tabBtn).toBeDefined();
+  await act(async () => {
+    tabBtn!.props.onClick();
+  });
+};
+
 describe('ProxyManagementPage UI', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -331,6 +341,8 @@ describe('ProxyManagementPage UI', () => {
       renderer = create(<ProxyManagementPage />);
     });
 
+    await switchTab(renderer, '代理节点与状态');
+
     const rootText = getText(renderer.root);
     expect(rootText).toContain('JP-Tokyo-03');
     expect(rootText).toContain('node-7f3a');
@@ -371,6 +383,8 @@ describe('ProxyManagementPage UI', () => {
     await act(async () => {
       renderer = create(<ProxyManagementPage />);
     });
+
+    await switchTab(renderer, '代理节点与状态');
 
     // Default: all 5 nodes present
     const rows = renderer.root.findAllByType('tr');
@@ -436,6 +450,8 @@ describe('ProxyManagementPage UI', () => {
       renderer = create(<ProxyManagementPage />);
     });
 
+    await switchTab(renderer, '代理节点与状态');
+
     // Click switch button on first candidate
     const switchBtns = renderer.root
       .findAllByType('button')
@@ -494,6 +510,8 @@ describe('ProxyManagementPage UI', () => {
       renderer = create(<ProxyManagementPage />);
     });
 
+    await switchTab(renderer, '全局策略与历史');
+
     const savePolicyBtn = renderer.root
       .findAllByType('button')
       .find((b) => getText(b).includes('proxy_management.save_policy'));
@@ -535,6 +553,8 @@ describe('ProxyManagementPage UI', () => {
       renderer = create(<ProxyManagementPage />);
     });
 
+    await switchTab(renderer, '代理节点与状态');
+
     const rootText = getText(renderer.root);
     expect(rootText).toContain('[JP] Tokyo Residential 01');
     expect(rootText).toContain('—'); // Dash for null latency
@@ -557,6 +577,8 @@ describe('ProxyManagementPage UI', () => {
     await act(async () => {
       renderer = create(<ProxyManagementPage />);
     });
+
+    await switchTab(renderer, '代理节点与状态');
 
     const rootText = getText(renderer.root);
     expect(rootText).toContain('暂无符合条件的候选节点');
@@ -664,5 +686,33 @@ describe('ProxyManagementPage UI', () => {
     const rootText = getText(renderer.root);
     expect(rootText).toContain('冲突:');
     expect(rootText).toContain('重排碰撞 IP');
+  });
+
+  it('switches cleanly between the three segmented tabs', async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<ProxyManagementPage />);
+    });
+
+    // Default tab is AGY 账号隔离: renders AGY isolation section, omits candidate nodes & global policy history
+    let rootText = getText(renderer.root);
+    expect(rootText).toContain('AGY 账号独立出口 IP 隔离与安全基线');
+    expect(rootText).not.toContain('proxy_management.candidate_nodes_title');
+    expect(rootText).not.toContain('proxy_management.policy_title');
+
+    // Switch to 代理节点与状态
+    await switchTab(renderer, '代理节点与状态');
+    rootText = getText(renderer.root);
+    expect(rootText).toContain('proxy_management.candidate_nodes_title');
+    expect(rootText).toContain('JP-Tokyo-01');
+    expect(rootText).not.toContain('AGY 账号独立出口 IP 隔离与安全基线');
+
+    // Switch to 全局策略与历史
+    await switchTab(renderer, '全局策略与历史');
+    rootText = getText(renderer.root);
+    expect(rootText).toContain('proxy_management.policy_title');
+    expect(rootText).toContain('proxy_management.history_title');
+    expect(rootText).toContain('health_check');
+    expect(rootText).not.toContain('proxy_management.candidate_nodes_title');
   });
 });

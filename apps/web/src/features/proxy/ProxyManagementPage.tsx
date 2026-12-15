@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/SegmentedTabs';
 import { IconRefreshCw, IconRotateCcw, IconShieldCheck, IconTriangleAlert } from '@/components/ui/icons';
 import { useNotificationStore } from '@/stores';
 import { proxyControlApi } from '@/services/api/proxyControl';
@@ -22,10 +23,13 @@ import type {
 } from '@/types/proxyControl';
 import styles from './ProxyManagementPage.module.scss';
 
+type ProxyManagementTab = 'agy' | 'nodes' | 'policy';
+
 export function ProxyManagementPage() {
   const { t } = useTranslation();
   const showNotification = useNotificationStore((state) => state.showNotification);
 
+  const [activeTab, setActiveTab] = useState<ProxyManagementTab>('agy');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -382,6 +386,34 @@ export function ProxyManagementPage() {
     abortBatchRef.current = true;
   }, []);
 
+  const tabItems = useMemo<ReadonlyArray<SegmentedTabItem<ProxyManagementTab>>>(
+    () => [
+      {
+        id: 'agy',
+        label: t('proxy_management.tab_agy_isolation', { defaultValue: 'AGY 账号隔离' }),
+      },
+      {
+        id: 'nodes',
+        label: (
+          <span className={styles.tabLabel}>
+            <span>{t('proxy_management.tab_nodes_status', { defaultValue: '代理节点与状态' })}</span>
+            {nodesTotal > 0 && <span className={styles.tabCount}>{nodesTotal}</span>}
+          </span>
+        ),
+      },
+      {
+        id: 'policy',
+        label: (
+          <span className={styles.tabLabel}>
+            <span>{t('proxy_management.tab_policy_history', { defaultValue: '全局策略与历史' })}</span>
+            {history.length > 0 && <span className={styles.tabCount}>{history.length}</span>}
+          </span>
+        ),
+      },
+    ],
+    [history.length, nodesTotal, t]
+  );
+
   if (loading) {
     return (
       <div className={styles.container}>
@@ -437,6 +469,17 @@ export function ProxyManagementPage() {
         </div>
       </div>
 
+      {/* Section Tabs */}
+      <div className={styles.tabsBar}>
+        <SegmentedTabs
+          items={tabItems}
+          activeTab={activeTab}
+          onChange={setActiveTab}
+          ariaLabel={t('proxy_management.tabs_aria_label', { defaultValue: '代理管理视图切换' })}
+          idBase="proxy-management-tabs"
+        />
+      </div>
+
       {/* Controller unavailable banner */}
       {!status?.controller_available && (
         <div className={styles.noticeBanner} role="alert">
@@ -445,8 +488,20 @@ export function ProxyManagementPage() {
         </div>
       )}
 
-      {/* Status Cards */}
-      <div className={styles.statusGrid}>
+      {activeTab === 'agy' && (
+        <div className={styles.tabPanel} role="tabpanel" aria-labelledby="proxy-management-tabs-tab-agy">
+          {/* AGY Per-Account Exit IP Isolation */}
+          <AgyProxyIsolationSection />
+
+          {/* AGY CLIProxyAPI Native Security Control Plane */}
+          <AgySecurityPanel />
+        </div>
+      )}
+
+      {activeTab === 'nodes' && (
+        <div className={styles.tabPanel} role="tabpanel" aria-labelledby="proxy-management-tabs-tab-nodes">
+          {/* Status Cards */}
+          <div className={styles.statusGrid}>
         {/* Current Node Card */}
         <Card>
           <div className={styles.cardHeader}>
@@ -676,7 +731,7 @@ export function ProxyManagementPage() {
         </div>
 
         {/* Table */}
-        <div className={styles.tableWrapper}>
+        <div className={`${styles.tableWrapper} ${styles.nodesTableWrapper}`}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -754,14 +809,12 @@ export function ProxyManagementPage() {
           </table>
         </div>
       </Card>
+        </div>
+      )}
 
-      {/* AGY Per-Account Exit IP Isolation */}
-      <AgyProxyIsolationSection />
-
-      {/* AGY CLIProxyAPI Native Security Control Plane */}
-      <AgySecurityPanel />
-
-      {/* Auto-selection Policy Form Card */}
+      {activeTab === 'policy' && (
+        <div className={styles.tabPanel} role="tabpanel" aria-labelledby="proxy-management-tabs-tab-policy">
+          {/* Auto-selection Policy Form Card */}
       {policyDraft && (
         <Card>
           <div className={styles.cardHeader}>
@@ -994,6 +1047,8 @@ export function ProxyManagementPage() {
           </table>
         </div>
       </Card>
+        </div>
+      )}
 
       {/* Switch Confirmation Modal */}
       <Modal
