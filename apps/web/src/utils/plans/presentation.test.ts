@@ -102,14 +102,16 @@ describe('Plan Presentation', () => {
     ['ultra', 'ultra', 'Ultra'],
     ['ultra-lite', 'ultra-lite', 'Ultra Lite'],
     ['ultra_lite', 'ultra-lite', 'Ultra Lite'],
-  ])('resolves Antigravity %s', (raw, canonical, label) => {
-    expect(getPlanPresentation({ provider: 'antigravity', planType: raw, t })).toMatchObject({
-      rawPlanType: raw,
-      canonicalPlanType: canonical,
-      shortLabel: label,
-      fullLabel: label,
-      known: true,
-    });
+  ])('resolves Antigravity %s (both antigravity and agy)', (raw, canonical, label) => {
+    for (const provider of ['antigravity', 'agy']) {
+      expect(getPlanPresentation({ provider, planType: raw, t })).toMatchObject({
+        rawPlanType: raw,
+        canonicalPlanType: canonical,
+        shortLabel: label,
+        fullLabel: label,
+        known: true,
+      });
+    }
   });
 
   it.each([

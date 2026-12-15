@@ -444,25 +444,27 @@ describe('accountsPagePresentation', () => {
   });
 
   it('normalizes Antigravity fallback scope labels without labeling other providers', () => {
-    const antigravityRow = makeAccountRow('antigravity');
-    expect(
-      getAccountQuotaFallbackVisibleScopeLabel(
-        antigravityRow,
-        makeQuotaWindow({ source: 'antigravity', groupLabel: 'Gemini Models' })
-      )
-    ).toBe('Gemini');
-    expect(
-      getAccountQuotaFallbackVisibleScopeLabel(
-        antigravityRow,
-        makeQuotaWindow({ source: 'antigravity', groupLabel: 'Claude and GPT models' })
-      )
-    ).toBe('Claude');
-    expect(
-      getAccountQuotaFallbackVisibleScopeLabel(
-        antigravityRow,
-        makeQuotaWindow({ source: 'antigravity', groupLabel: 'Custom group' })
-      )
-    ).toBe('Custom group');
+    for (const provider of ['antigravity', 'agy']) {
+      const antigravityRow = makeAccountRow(provider);
+      expect(
+        getAccountQuotaFallbackVisibleScopeLabel(
+          antigravityRow,
+          makeQuotaWindow({ source: 'antigravity', groupLabel: 'Gemini Models' })
+        )
+      ).toBe('Gemini');
+      expect(
+        getAccountQuotaFallbackVisibleScopeLabel(
+          antigravityRow,
+          makeQuotaWindow({ source: 'antigravity', groupLabel: 'Claude and GPT models' })
+        )
+      ).toBe('Claude');
+      expect(
+        getAccountQuotaFallbackVisibleScopeLabel(
+          antigravityRow,
+          makeQuotaWindow({ source: 'antigravity', groupLabel: 'Custom group' })
+        )
+      ).toBe('Custom group');
+    }
 
     for (const provider of ['xai', 'kimi', 'codex', 'claude']) {
       expect(
@@ -526,31 +528,34 @@ describe('accountsPagePresentation', () => {
     expect(formatTimestampTitle(Number.MAX_VALUE, 'en')).toBeUndefined();
   });
 
-  it('builds the two-provider-group Antigravity quota matrix in stable order', () => {
-    const row = { provider: 'antigravity' } as AccountRow;
-    const windows = [
-      ['weekly-gemini', 'weekly', 'Gemini models'],
-      ['five-gemini', 'five_hour', 'Gemini models'],
-      ['weekly-claude', 'weekly', 'Claude and GPT models'],
-      ['five-claude', 'five_hour', 'Claude and GPT models'],
-    ].map(
-      ([key, kind, groupLabel]) =>
-        ({
-          key,
-          kind,
-          groupLabel,
-          source: 'antigravity',
-          label: kind,
-        }) as AccountQuotaDisplayWindow
-    );
+  it('builds the two-provider-group Antigravity quota matrix in stable order for antigravity and agy', () => {
+    for (const provider of ['antigravity', 'agy']) {
+      const row = makeAccountRow(provider);
+      const windows = [
+        ['weekly-gemini', 'weekly', 'Gemini Models'],
+        ['five-gemini', 'five_hour', 'Gemini Models'],
+        ['weekly-claude', 'weekly', 'Claude and GPT models'],
+        ['five-claude', 'five_hour', 'Claude and GPT models'],
+      ].map(
+        ([key, kind, groupLabel]) =>
+          ({
+            key,
+            kind,
+            groupLabel,
+            source: 'antigravity',
+            label: kind,
+          }) as AccountQuotaDisplayWindow
+      );
 
-    const matrix = buildAntigravityQuotaMatrix(row, windows);
+      const matrix = buildAntigravityQuotaMatrix(row, windows);
 
-    expect(matrix?.rows).toHaveLength(2);
-    expect(matrix?.rows[0]?.cells.map((cell) => cell.displayLabel)).toEqual(['Claude', 'Gemini']);
-    expect(matrix?.windowKeys).toEqual(
-      new Set(['five-claude', 'five-gemini', 'weekly-claude', 'weekly-gemini'])
-    );
+      expect(matrix?.rows).toHaveLength(2);
+      expect(matrix?.rows[0]?.cells.map((cell) => cell.displayLabel)).toEqual(['Claude', 'Gemini']);
+      expect(matrix?.windowKeys).toEqual(
+        new Set(['five-claude', 'five-gemini', 'weekly-claude', 'weekly-gemini'])
+      );
+      expect(selectAccountQuotaMainListWindows(row, windows)).toHaveLength(4);
+    }
   });
 
   describe('selectAccountQuotaMainListWindows', () => {

@@ -1858,6 +1858,7 @@ export function AccountsPage() {
     Map<string, CodexResetCreditRequestEntry>
   >(new Map());
   const codexResetCreditAutoFetchAttemptedSignaturesRef = useRef<Set<string>>(new Set());
+  const autoHydratedAgyQuotaKeysRef = useRef<Set<string>>(new Set());
   const identityCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountSortDropdownRef = useRef<HTMLDivElement | null>(null);
   const accountSortTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1922,6 +1923,7 @@ export function AccountsPage() {
     setManualQuotaRefreshingKeys(new Set());
     codexResetCreditDetailRequestsRef.current.clear();
     codexResetCreditAutoFetchAttemptedSignaturesRef.current.clear();
+    autoHydratedAgyQuotaKeysRef.current.clear();
     quotaRequestVersionsRef.current.forEach((version, key) => {
       quotaRequestVersionsRef.current.set(key, version + 1);
     });
@@ -7392,6 +7394,36 @@ export function AccountsPage() {
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>
     manualQuotaRefreshingKeys.has(getAccountQuotaRefreshKey(row));
+
+  useEffect(() => {
+    if (connectionStatus !== 'connected' || loading) return;
+    const pendingRows = pageRows.filter((row) => {
+      if (row.runtimeOnly || row.disabled || row.provider !== 'agy') return false;
+      if (getCredentialScopedQuotaState(baseQuotaStores.antigravityQuota, row.raw)) return false;
+      const attemptKey = `${connectionFingerprint}:${getQuotaCredentialStoreKey(row.raw)}`;
+      if (autoHydratedAgyQuotaKeysRef.current.has(attemptKey)) return false;
+      autoHydratedAgyQuotaKeysRef.current.add(attemptKey);
+      return true;
+    });
+    if (pendingRows.length === 0) return;
+
+    let cancelled = false;
+    void mapWithConcurrency(pendingRows, 2, async (row) => {
+      if (cancelled) return;
+      await refreshQuotaForRow(row, 'summary', false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    baseQuotaStores.antigravityQuota,
+    connectionFingerprint,
+    connectionStatus,
+    loading,
+    pageRows,
+    refreshQuotaForRow,
+  ]);
 
   const cooldownDetailEpochRef = useRef(0);
   useLayoutEffect(() => {

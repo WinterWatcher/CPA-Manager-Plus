@@ -996,8 +996,11 @@ const getAccountPlanSortRank = (provider: string, planType: string | null): numb
   const presentation = getPlanPresentation({ provider, planType });
   if (!presentation?.known || !presentation.canonicalPlanType) return null;
   const normalized = presentation.canonicalPlanType;
+  if (normalized === 'ultra') return 60;
   if (normalized === 'pro_20x') return 50;
+  if (normalized === 'ultra-lite') return 45;
   if (normalized === 'pro_5x') return 40;
+  if (normalized === 'pro') return 35;
   if (normalized === 'team') return 30;
   if (normalized === 'plus') return 20;
   if (normalized === 'free') return 10;

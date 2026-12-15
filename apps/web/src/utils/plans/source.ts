@@ -58,7 +58,7 @@ export const resolveAuthFilePlanType = (file: AuthFileItem): string | null => {
   if (directPlanType && !isUnknownPlan(directPlanType)) return directPlanType;
 
   const subscriptionPlanType = firstMeaningfulPlan([
-    provider === 'antigravity'
+    provider === 'antigravity' || provider === 'agy'
       ? resolveAntigravityPlanType(file.subscription)
       : readNestedSubscriptionPlanType(file.subscription),
     readNestedSubscriptionPlanType(metadata?.subscription),

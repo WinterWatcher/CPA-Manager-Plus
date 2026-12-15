@@ -18,6 +18,7 @@ const PLAN_RESOLVERS: Readonly<Record<string, PlanResolver>> = {
   codex: resolveCodexPlanDescriptor,
   claude: resolveClaudePlanDescriptor,
   antigravity: resolveAntigravityPlanDescriptor,
+  agy: resolveAntigravityPlanDescriptor,
 };
 
 const RESERVED_UNKNOWN_PLAN = 'unknown';

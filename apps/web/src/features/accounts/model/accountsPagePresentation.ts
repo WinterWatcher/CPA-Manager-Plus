@@ -776,6 +776,9 @@ export const getQuotaWindowReadableLabel = (
   return baseLabel;
 };
 
+const isAntigravityProvider = (provider: string): boolean =>
+  provider === ANTIGRAVITY_CONFIG.type || provider === 'agy';
+
 export const selectAccountQuotaMainListWindows = (
   row: AccountRow,
   quotaWindows: AccountQuotaDisplayWindow[],
@@ -797,7 +800,8 @@ export const selectAccountQuotaMainListWindows = (
           ? standardQuotaWindows
           : selectXaiQuotaListFallbackWindows(quotaWindows);
       break;
-    case 'antigravity': {
+    case 'antigravity':
+    case 'agy': {
       const filteredStandard =
         standardQuotaWindows.some((w) => !w.key.endsWith('-shared'))
           ? standardQuotaWindows.filter((w) => !w.key.endsWith('-shared'))
@@ -839,7 +843,7 @@ export const selectAccountQuotaMainListWindows = (
     if (a.duration !== b.duration) {
       return a.duration - b.duration;
     }
-    if (row.provider === 'antigravity') {
+    if (isAntigravityProvider(row.provider)) {
       const groupRankDiff =
         getAntigravityGroupRank(a.w.groupLabel ?? '') -
         getAntigravityGroupRank(b.w.groupLabel ?? '');
@@ -853,7 +857,7 @@ export const selectAccountQuotaMainListWindows = (
     return a.w.key.localeCompare(b.w.key);
   });
 
-  const limit = row.provider === 'antigravity' ? indexed.length : maxWindows;
+  const limit = isAntigravityProvider(row.provider) ? indexed.length : maxWindows;
   return indexed.slice(0, limit).map((item) => item.w);
 };
 
@@ -872,6 +876,7 @@ export const selectAccountQuotaListWindows = (
         ? standardQuotaWindows
         : selectXaiQuotaListFallbackWindows(quotaWindows);
     case 'antigravity':
+    case 'agy':
       return standardQuotaWindows.length > 0
         ? standardQuotaWindows
         : quotaWindows.slice(0, 2);
@@ -896,7 +901,7 @@ export const getAccountQuotaFallbackVisibleScopeLabel = (
   row: AccountRow,
   window: AccountQuotaDisplayWindow
 ): string | null => {
-  if (row.provider !== ANTIGRAVITY_CONFIG.type || window.source !== 'antigravity') return null;
+  if (!isAntigravityProvider(row.provider) || window.source !== 'antigravity') return null;
   const groupLabel = window.groupLabel?.trim();
   return groupLabel ? getAntigravityMatrixGroupDisplayLabel(groupLabel) : null;
 };
@@ -905,7 +910,7 @@ export const buildAntigravityQuotaMatrix = (
   row: AccountRow,
   windows: AccountQuotaDisplayWindow[]
 ): AntigravityQuotaMatrix | null => {
-  if (row.provider !== ANTIGRAVITY_CONFIG.type) return null;
+  if (!isAntigravityProvider(row.provider)) return null;
 
   const matrixWindows = windows.filter(
     (window) =>
