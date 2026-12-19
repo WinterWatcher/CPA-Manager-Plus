@@ -355,3 +355,49 @@ export interface ProxyHistoryPage {
   items: ProxyHistoryItem[];
   total: number;
 }
+
+export interface AgyDirectPoolSlot {
+  slot: string;
+  plan: string;
+  status: string;
+  cooldown_remaining_seconds?: number;
+  ok_count: number;
+  err_count: number;
+}
+
+export interface AgyDirectPoolSummary {
+  total: number;
+  healthy: number;
+  cooling: number;
+  total_requests: number;
+  slots: AgyDirectPoolSlot[];
+}
+
+export interface AgyDirectStatusResponse {
+  enabled: boolean;
+  server_host: string;
+  server_port?: number;
+  sync_domain: string;
+  ca_cert_available: boolean;
+  gateway_reachable: boolean;
+  pool?: AgyDirectPoolSummary;
+  target_hosts: string[];
+  error?: string;
+  checked_at: string;
+}
+
+export interface AgyDirectClientBundle {
+  server_host: string;
+  server_port: number;
+  sync_domain: string;
+  sync_path: string;
+  ca_pem?: string;
+  target_hosts: string[];
+  pool?: AgyDirectPoolSummary;
+}
+
+export interface AgyDirectControlResponse {
+  status: string;
+  reset_count?: number;
+  pool?: AgyDirectPoolSummary;
+}

@@ -60,6 +60,12 @@ vi.mock('@/services/api/proxyControl', () => ({
     bindAgyAccount: vi.fn(),
     unbindAgyAccount: vi.fn(),
     autoAssignAgyBindings: vi.fn(),
+    getAgyDirectStatus: vi.fn().mockResolvedValue(null),
+    downloadAgyDirectCACert: vi.fn(),
+    downloadAgyDirectBootstrapScript: vi.fn(),
+    reloadAgyDirectSlots: vi.fn(),
+    resetAgyDirectCooldown: vi.fn(),
+    getAgyDirectClientBundle: vi.fn(),
   },
 }));
 

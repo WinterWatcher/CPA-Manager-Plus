@@ -589,6 +589,157 @@
 }
 
 /* AGY Policy, Pools & Fallback UI */
+.agyOverviewGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.agyOverviewGridSingle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.agyOverviewCard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.15s ease;
+}
+
+.agyOverviewCard:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.agyOverviewCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agyOverviewCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agyOverviewCardBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agyOverviewMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.agyOverviewMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--bg-primary, transparent);
+  border: 1px solid var(--border-color);
+}
+
+.agyOverviewMetricLabel {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.agyOverviewMetricValue {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.agyOverviewMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agyOverviewMetaLabel {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.agyEndpointChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-primary);
+  background-color: var(--bg-primary, rgba(148, 163, 184, 0.12));
+  border: 1px solid var(--border-color);
+}
+
+.agyPolicyTagList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agyPolicyTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background-color: var(--bg-primary, transparent);
+  border: 1px solid var(--border-color);
+}
+
+.agyPolicyTagDanger {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+  background-color: rgba(220, 38, 38, 0.06);
+}
+
+.agyOverviewCardFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.agyOverviewActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agyBtnInner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .agyPolicyStrip {
   display: flex;
   flex-wrap: wrap;
@@ -728,6 +879,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+@media (max-width: 960px) {
+  .agyOverviewGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 720px) {

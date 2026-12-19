@@ -71,6 +71,12 @@ vi.mock('@/services/api/proxyControl', () => ({
     updateAgyPolicy: vi.fn(),
     updateAgyAccountRule: vi.fn(),
     triggerAgyFallback: vi.fn(),
+    getAgyDirectStatus: vi.fn().mockResolvedValue(null),
+    downloadAgyDirectCACert: vi.fn(),
+    downloadAgyDirectBootstrapScript: vi.fn(),
+    reloadAgyDirectSlots: vi.fn(),
+    resetAgyDirectCooldown: vi.fn(),
+    getAgyDirectClientBundle: vi.fn(),
   },
 }));
 
@@ -266,5 +272,146 @@ describe('AgyProxyIsolationSection', () => {
         standby_pool: ['SG-STANDBY-01'],
       })
     );
+  });
+
+  it('renders direct gateway card and downloads CA cert via dedicated endpoint', async () => {
+    vi.mocked(proxyControlApi.getAgyDirectStatus).mockResolvedValue({
+      enabled: true,
+      server_host: '111.229.196.126',
+      server_port: 443,
+      sync_domain: 'agy-sync.local',
+      ca_cert_available: true,
+      gateway_reachable: true,
+      pool: {
+        total: 12,
+        healthy: 12,
+        cooling: 0,
+        total_requests: 42,
+        slots: [],
+      },
+      target_hosts: ['daily-cloudcode-pa.googleapis.com'],
+      checked_at: '2026-12-19T05:00:00Z',
+    });
+    const fakeBlob = new Blob(['-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n'], {
+      type: 'application/x-x509-ca-cert',
+    });
+    vi.mocked(proxyControlApi.downloadAgyDirectCACert).mockResolvedValue(fakeBlob);
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const clickSpy = vi.fn();
+    URL.createObjectURL = vi.fn(() => 'blob:mock-ca');
+    URL.revokeObjectURL = vi.fn();
+    vi.stubGlobal('document', {
+      createElement: (tag: string) => {
+        if (tag.toLowerCase() === 'a') {
+          return { href: '', download: '', click: clickSpy };
+        }
+        return {};
+      },
+    });
+
+    try {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(createElement(AgyProxyIsolationSection));
+      });
+
+      const text = getText(renderer.root);
+      expect(text).toContain('免代理直连网关');
+      expect(text).toContain('12 / 12');
+      expect(text).toContain('42');
+      expect(text).toContain('111.229.196.126:443');
+      expect(text).toContain('agy-sync.local');
+
+      const downloadBtn = renderer.root
+        .findAllByType('button')
+        .find((b) => getText(b).includes('下载 CA 证书'));
+      expect(downloadBtn).toBeDefined();
+
+      await act(async () => {
+        await downloadBtn!.props.onClick();
+      });
+
+      expect(proxyControlApi.downloadAgyDirectCACert).toHaveBeenCalledTimes(1);
+      expect(proxyControlApi.getAgyDirectClientBundle).not.toHaveBeenCalled();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens direct gateway slot modal and triggers reload and cooldown reset', async () => {
+    vi.mocked(proxyControlApi.getAgyDirectStatus).mockResolvedValue({
+      enabled: true,
+      server_host: '111.229.196.126',
+      server_port: 443,
+      sync_domain: 'agy-sync.local',
+      ca_cert_available: true,
+      gateway_reachable: true,
+      pool: {
+        total: 1,
+        healthy: 0,
+        cooling: 1,
+        total_requests: 5,
+        slots: [
+          {
+            slot: 'slot-01',
+            plan: 'pro',
+            status: 'cooling',
+            cooldown_remaining_seconds: 60,
+            ok_count: 4,
+            err_count: 1,
+          },
+        ],
+      },
+      target_hosts: ['daily-cloudcode-pa.googleapis.com'],
+      checked_at: '2026-12-19T05:00:00Z',
+    });
+    vi.mocked(proxyControlApi.reloadAgyDirectSlots).mockResolvedValue({
+      status: 'ok',
+      pool: { total: 1, healthy: 0, cooling: 1, total_requests: 5, slots: [] },
+    });
+    vi.mocked(proxyControlApi.resetAgyDirectCooldown).mockResolvedValue({
+      status: 'ok',
+      reset_count: 1,
+      pool: { total: 1, healthy: 1, cooling: 0, total_requests: 5, slots: [] },
+    });
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(AgyProxyIsolationSection));
+    });
+
+    const manageBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('管理槽位'));
+    expect(manageBtn).toBeDefined();
+
+    await act(async () => {
+      await manageBtn!.props.onClick();
+    });
+
+    expect(getText(renderer.root)).toContain('冷却 (60s)');
+
+    const reloadBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('刷新槽位池'));
+    expect(reloadBtn).toBeDefined();
+    await act(async () => {
+      await reloadBtn!.props.onClick();
+    });
+    expect(proxyControlApi.reloadAgyDirectSlots).toHaveBeenCalledTimes(1);
+
+    const resetBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('重置全部冷却'));
+    expect(resetBtn).toBeDefined();
+    await act(async () => {
+      await resetBtn!.props.onClick();
+    });
+    expect(proxyControlApi.resetAgyDirectCooldown).toHaveBeenCalledWith('all');
   });
 });

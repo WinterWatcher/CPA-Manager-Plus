@@ -213,3 +213,59 @@ type AgyAutoAssignResult struct {
 	Errors   []string            `json:"errors,omitempty"`
 	Overview AgyBindingsOverview `json:"overview"`
 }
+
+// AgyDirectPoolSlot represents a sanitized upstream slot in CLIProxyAPI's agy direct gateway.
+type AgyDirectPoolSlot struct {
+	Slot                     string `json:"slot"`
+	Plan                     string `json:"plan"`
+	Status                   string `json:"status"`
+	CooldownRemainingSeconds int64  `json:"cooldown_remaining_seconds,omitempty"`
+	OKCount                  int64  `json:"ok_count"`
+	ErrCount                 int64  `json:"err_count"`
+}
+
+// AgyDirectPoolSummary summarizes sanitized pool health without exposing upstream emails/tokens.
+type AgyDirectPoolSummary struct {
+	Total         int                 `json:"total"`
+	Healthy       int                 `json:"healthy"`
+	Cooling       int                 `json:"cooling"`
+	TotalRequests int64               `json:"total_requests"`
+	Slots         []AgyDirectPoolSlot `json:"slots"`
+}
+
+// AgyDirectStatusResponse describes the status of the zero-proxy server direct gateway.
+type AgyDirectStatusResponse struct {
+	Enabled          bool                  `json:"enabled"`
+	ServerHost       string                `json:"server_host"`
+	ServerPort       int                   `json:"server_port,omitempty"`
+	SyncDomain       string                `json:"sync_domain"`
+	CACertAvailable  bool                  `json:"ca_cert_available"`
+	GatewayReachable bool                  `json:"gateway_reachable"`
+	Pool             *AgyDirectPoolSummary `json:"pool,omitempty"`
+	TargetHosts      []string              `json:"target_hosts"`
+	Error            string                `json:"error,omitempty"`
+	CheckedAt        string                `json:"checked_at"`
+}
+
+// AgyDirectClientBundle provides CA & routing metadata for local Antigravity plugins.
+type AgyDirectClientBundle struct {
+	ServerHost  string                `json:"server_host"`
+	ServerPort  int                   `json:"server_port"`
+	SyncDomain  string                `json:"sync_domain"`
+	SyncPath    string                `json:"sync_path"`
+	CAPEM       string                `json:"ca_pem,omitempty"`
+	TargetHosts []string              `json:"target_hosts"`
+	Pool        *AgyDirectPoolSummary `json:"pool,omitempty"`
+}
+
+// AgyDirectResetCooldownRequest specifies which slot(s) to clear cooldown on.
+type AgyDirectResetCooldownRequest struct {
+	Slot string `json:"slot,omitempty"`
+}
+
+// AgyDirectControlResponse wraps slot pool reload/reset responses from CLIProxyAPI.
+type AgyDirectControlResponse struct {
+	Status     string                `json:"status"`
+	ResetCount int                   `json:"reset_count,omitempty"`
+	Pool       *AgyDirectPoolSummary `json:"pool,omitempty"`
+}

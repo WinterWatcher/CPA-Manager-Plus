@@ -122,6 +122,50 @@ func (s *stubAgyService) EvaluateFallback(ctx context.Context, req model.AgyFall
 	return model.AgyFallbackResult{DryRun: req.DryRun, Overview: ov}, nil
 }
 
+func (s *stubAgyService) DirectStatus(_ context.Context, _ string) (model.AgyDirectStatusResponse, error) {
+	return model.AgyDirectStatusResponse{
+		Enabled:          true,
+		ServerHost:       "111.229.196.126",
+		SyncDomain:       "agy-sync.local",
+		CACertAvailable:  true,
+		GatewayReachable: true,
+		Pool: &model.AgyDirectPoolSummary{
+			Total:   1,
+			Healthy: 1,
+		},
+		TargetHosts: []string{"agy-sync.local", "daily-cloudcode-pa.googleapis.com"},
+	}, nil
+}
+
+func (s *stubAgyService) DirectCACert(_ context.Context) ([]byte, error) {
+	return []byte("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n"), nil
+}
+
+func (s *stubAgyService) DirectClientBundle(ctx context.Context, up string) (model.AgyDirectClientBundle, error) {
+	st, _ := s.DirectStatus(ctx, up)
+	return model.AgyDirectClientBundle{
+		ServerHost:  st.ServerHost,
+		ServerPort:  443,
+		SyncDomain:  st.SyncDomain,
+		SyncPath:    "/agy-sync/login",
+		CAPEM:       "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n",
+		TargetHosts: st.TargetHosts,
+		Pool:        st.Pool,
+	}, nil
+}
+
+func (s *stubAgyService) DirectReloadSlots(_ context.Context, _ string) (model.AgyDirectControlResponse, error) {
+	return model.AgyDirectControlResponse{Status: "ok"}, nil
+}
+
+func (s *stubAgyService) DirectResetCooldown(_ context.Context, _, _ string) (model.AgyDirectControlResponse, error) {
+	return model.AgyDirectControlResponse{Status: "ok", ResetCount: 1}, nil
+}
+
+func (s *stubAgyService) DirectBootstrapScript(_ context.Context, _ string) ([]byte, error) {
+	return []byte("# mock bootstrap script\n"), nil
+}
+
 func newTestAgyHandler(t *testing.T, stub *stubAgyService) (*Handler, string) {
 	t.Helper()
 	cfg := testutil.NewConfig(t)
@@ -245,6 +289,32 @@ func TestAgyBindingsRoutes(t *testing.T) {
 		h.Handle(recFb, reqFb)
 		if recFb.Code != http.StatusOK || stub.lastFallback.Account != "berggrenoram975" || !stub.lastFallback.DryRun {
 			t.Fatalf("POST fallback code=%d req=%#v", recFb.Code, stub.lastFallback)
+		}
+	})
+
+	t.Run("agy-direct status, ca.crt, and client-bundle routes", func(t *testing.T) {
+		reqSt := httptest.NewRequest(http.MethodGet, "/v0/management/proxy/agy-direct/status", nil)
+		reqSt.Header.Set("Authorization", auth)
+		recSt := httptest.NewRecorder()
+		h.Handle(recSt, reqSt)
+		if recSt.Code != http.StatusOK {
+			t.Fatalf("GET agy-direct/status code=%d body=%s", recSt.Code, recSt.Body.String())
+		}
+
+		reqCA := httptest.NewRequest(http.MethodGet, "/v0/management/proxy/agy-direct/ca.crt", nil)
+		reqCA.Header.Set("Authorization", auth)
+		recCA := httptest.NewRecorder()
+		h.Handle(recCA, reqCA)
+		if recCA.Code != http.StatusOK || recCA.Header().Get("Content-Type") != "application/x-x509-ca-cert" {
+			t.Fatalf("GET agy-direct/ca.crt code=%d ct=%q", recCA.Code, recCA.Header().Get("Content-Type"))
+		}
+
+		reqB := httptest.NewRequest(http.MethodGet, "/v0/management/proxy/agy-direct/client-bundle", nil)
+		reqB.Header.Set("Authorization", auth)
+		recB := httptest.NewRecorder()
+		h.Handle(recB, reqB)
+		if recB.Code != http.StatusOK {
+			t.Fatalf("GET agy-direct/client-bundle code=%d", recB.Code)
 		}
 	})
 }

@@ -29,6 +29,12 @@ type AgyService interface {
 	UpdatePolicy(ctx context.Context, req model.AgyProxyPolicy) (model.AgyProxyPolicy, error)
 	UpdateAccountRule(ctx context.Context, account string, rule model.AgyAccountProxyRule) (model.AgyProxyPolicy, error)
 	EvaluateFallback(ctx context.Context, req model.AgyFallbackRequest) (model.AgyFallbackResult, error)
+	DirectStatus(ctx context.Context, cpaUpstreamURL string) (model.AgyDirectStatusResponse, error)
+	DirectCACert(ctx context.Context) ([]byte, error)
+	DirectClientBundle(ctx context.Context, cpaUpstreamURL string) (model.AgyDirectClientBundle, error)
+	DirectReloadSlots(ctx context.Context, cpaUpstreamURL string) (model.AgyDirectControlResponse, error)
+	DirectResetCooldown(ctx context.Context, cpaUpstreamURL, slot string) (model.AgyDirectControlResponse, error)
+	DirectBootstrapScript(ctx context.Context, cpaUpstreamURL string) ([]byte, error)
 }
 
 type Handler struct {
@@ -76,6 +82,10 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	if subPath == "/agy-bindings" || strings.HasPrefix(subPath, "/agy-bindings/") {
 		h.handleAgyBindings(w, r, subPath)
+		return
+	}
+	if subPath == "/agy-direct" || strings.HasPrefix(subPath, "/agy-direct/") {
+		h.handleAgyDirect(w, r, subPath)
 		return
 	}
 

@@ -7,6 +7,9 @@ import type {
   AgyBindingsOverview,
   AgyBindRequest,
   AgyCandidateNodesResponse,
+  AgyDirectClientBundle,
+  AgyDirectControlResponse,
+  AgyDirectStatusResponse,
   AgyFallbackRequest,
   AgyFallbackResult,
   AgyProbeRequest,
@@ -106,5 +109,35 @@ export const proxyControlApi = {
 
   triggerAgyFallback: async (req?: AgyFallbackRequest): Promise<AgyFallbackResult> => {
     return apiClient.post('/proxy/agy-bindings/fallback', req ?? {});
+  },
+
+  getAgyDirectStatus: async (): Promise<AgyDirectStatusResponse> => {
+    return apiClient.get('/proxy/agy-direct/status');
+  },
+
+  downloadAgyDirectCACert: async (): Promise<Blob> => {
+    const response = await apiClient.getRaw('/proxy/agy-direct/ca.crt', {
+      responseType: 'blob',
+    });
+    return response.data as Blob;
+  },
+
+  getAgyDirectClientBundle: async (): Promise<AgyDirectClientBundle> => {
+    return apiClient.get('/proxy/agy-direct/client-bundle');
+  },
+
+  downloadAgyDirectBootstrapScript: async (): Promise<Blob> => {
+    const response = await apiClient.getRaw('/proxy/agy-direct/bootstrap-script', {
+      responseType: 'blob',
+    });
+    return response.data as Blob;
+  },
+
+  reloadAgyDirectSlots: async (): Promise<AgyDirectControlResponse> => {
+    return apiClient.post('/proxy/agy-direct/reload');
+  },
+
+  resetAgyDirectCooldown: async (slot?: string): Promise<AgyDirectControlResponse> => {
+    return apiClient.post('/proxy/agy-direct/reset-cooldown', { slot: slot ?? '' });
   },
 };

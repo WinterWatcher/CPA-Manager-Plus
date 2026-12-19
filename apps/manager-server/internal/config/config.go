@@ -82,6 +82,9 @@ type AgyProxyConfig struct {
 	StateFilePath    string
 	PortStart        int
 	PortEnd          int
+	DirectCACertPath string
+	DirectServerHost string
+	DirectSyncDomain string
 }
 
 type LoadOptions struct {
@@ -279,6 +282,9 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 			StateFilePath:    agyStateFilePath,
 			PortStart:        agyPortStart,
 			PortEnd:          agyPortEnd,
+			DirectCACertPath: env("AGY_DIRECT_CA_CERT_PATH", "/etc/agy-direct-certs/ca.crt"),
+			DirectServerHost: env("AGY_DIRECT_SERVER_HOST", "111.229.196.126"),
+			DirectSyncDomain: env("AGY_DIRECT_SYNC_DOMAIN", "agy-sync.local"),
 		},
 	}, nil
 }

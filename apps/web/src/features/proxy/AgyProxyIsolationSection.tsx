@@ -7,7 +7,7 @@ import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { IconRefreshCw, IconShieldCheck } from '@/components/ui/icons';
+import { IconCopy, IconDownload, IconGlobe, IconRefreshCw, IconShieldCheck } from '@/components/ui/icons';
 import { useNotificationStore } from '@/stores';
 import { proxyControlApi } from '@/services/api/proxyControl';
 import type {
@@ -16,6 +16,7 @@ import type {
   AgyAutoAssignRequest,
   AgyBindingsOverview,
   AgyCandidateNode,
+  AgyDirectStatusResponse,
   AgyFallbackMode,
   AgyFallbackResult,
   AgyProxyPolicy,
@@ -107,6 +108,12 @@ export function AgyProxyIsolationSection() {
   const showNotification = useNotificationStore((state) => state.showNotification);
 
   const [overview, setOverview] = useState<AgyBindingsOverview | null>(null);
+  const [directStatus, setDirectStatus] = useState<AgyDirectStatusResponse | null>(null);
+  const [directCopying, setDirectCopying] = useState(false);
+  const [directDownloading, setDirectDownloading] = useState(false);
+  const [directScriptDownloading, setDirectScriptDownloading] = useState(false);
+  const [directSlotsModalOpen, setDirectSlotsModalOpen] = useState(false);
+  const [directSlotBusy, setDirectSlotBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [probingAccount, setProbingAccount] = useState<string | null>(null);
 
@@ -171,14 +178,144 @@ export function AgyProxyIsolationSection() {
 
   const loadOverview = useCallback(async () => {
     try {
-      const data = await proxyControlApi.getAgyBindings();
+      const [data, direct] = await Promise.all([
+        proxyControlApi.getAgyBindings(),
+        proxyControlApi.getAgyDirectStatus().catch(() => null),
+      ]);
       setOverview(data);
+      setDirectStatus(direct);
     } catch {
       setOverview(null);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const copyTextWithFallback = useCallback(async (text: string): Promise<void> => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // Fallback below for non-HTTPS or denied clipboard permissions.
+      }
+    }
+    if (typeof document === 'undefined') {
+      throw new Error('当前环境不支持剪贴板写入');
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    if (!ok) {
+      throw new Error('浏览器拒绝了剪贴板复制操作');
+    }
+  }, []);
+
+  const handleCopyDirectBundle = useCallback(async () => {
+    setDirectCopying(true);
+    try {
+      const bundle = await proxyControlApi.getAgyDirectClientBundle();
+      await copyTextWithFallback(JSON.stringify(bundle, null, 2));
+      showNotification('已复制 AGY 客户端直连配置包（含 CA 证书与目标域名）', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`导出配置失败: ${msg}`, 'error');
+    } finally {
+      setDirectCopying(false);
+    }
+  }, [copyTextWithFallback, showNotification]);
+
+  const handleDownloadDirectCA = useCallback(async () => {
+    setDirectDownloading(true);
+    try {
+      const blob = await proxyControlApi.downloadAgyDirectCACert();
+      if (!blob || blob.size === 0) {
+        showNotification('服务端尚未挂载 CA 根证书', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'agy-direct-ca.crt';
+      a.click();
+      URL.revokeObjectURL(url);
+      showNotification('已下载私有 CA 根证书 (agy-direct-ca.crt)', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`下载失败: ${msg}`, 'error');
+    } finally {
+      setDirectDownloading(false);
+    }
+  }, [showNotification]);
+
+  const handleDownloadDirectBootstrap = useCallback(async () => {
+    setDirectScriptDownloading(true);
+    try {
+      const blob = await proxyControlApi.downloadAgyDirectBootstrapScript();
+      if (!blob || blob.size === 0) {
+        showNotification('生成安装脚本失败', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'setup-agy-direct.ps1';
+      a.click();
+      URL.revokeObjectURL(url);
+      showNotification('已下载客户端一键接入脚本 (setup-agy-direct.ps1)', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`下载脚本失败: ${msg}`, 'error');
+    } finally {
+      setDirectScriptDownloading(false);
+    }
+  }, [showNotification]);
+
+  const handleReloadDirectSlots = useCallback(async () => {
+    setDirectSlotBusy('reload');
+    try {
+      const res = await proxyControlApi.reloadAgyDirectSlots();
+      if (res.pool) {
+        setDirectStatus((prev) => (prev ? { ...prev, gateway_reachable: true, pool: res.pool } : prev));
+      }
+      showNotification('已刷新服务端免代理直连槽位池', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`刷新槽位失败: ${msg}`, 'error');
+    } finally {
+      setDirectSlotBusy(null);
+    }
+  }, [showNotification]);
+
+  const handleResetDirectCooldown = useCallback(
+    async (slot?: string) => {
+      const busyKey = slot || 'all';
+      setDirectSlotBusy(busyKey);
+      try {
+        const res = await proxyControlApi.resetAgyDirectCooldown(slot);
+        if (res.pool) {
+          setDirectStatus((prev) => (prev ? { ...prev, gateway_reachable: true, pool: res.pool } : prev));
+        }
+        showNotification(
+          slot ? `已重置槽位 ${slot} 冷却` : `已重置 ${res.reset_count ?? 0} 个冷却槽位`,
+          'success'
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotification(`重置冷却失败: ${msg}`, 'error');
+      } finally {
+        setDirectSlotBusy(null);
+      }
+    },
+    [showNotification]
+  );
 
   useEffect(() => {
     void loadOverview();
@@ -725,36 +862,181 @@ export function AgyProxyIsolationSection() {
         </div>
       </div>
 
-      {/* Active Policy Status Strip */}
-      <div className={styles.agyPolicyStrip}>
-        <div className={styles.agyPolicyPills}>
-          <span className={`${styles.healthPill} ${policy.auto_fallback_enabled ? styles.healthy : styles.unknown}`}>
-            自动 Fallback: {policy.auto_fallback_enabled ? `开启 (${policy.probe_interval_seconds}s / 连续${policy.failure_threshold}次失败)` : '仅手动'}
-          </span>
-          <span className={`${styles.healthPill} ${policy.fail_closed ? styles.healthy : styles.degraded}`}>
-            Fail-Closed: {policy.fail_closed ? '严格禁止串IP' : '宽松'}
-          </span>
-          <span className={styles.agySubMeta}>
-            默认模式: {FALLBACK_MODE_LABEL_MAP[policy.default_fallback_mode] || policy.default_fallback_mode}
-          </span>
-          {policy.default_countries && policy.default_countries.length > 0 && (
-            <span className={styles.agySubMeta}>国家: {policy.default_countries.join(',')}</span>
-          )}
-          {policy.default_node_types && policy.default_node_types.length > 0 && (
-            <span className={styles.agySubMeta}>协议: {policy.default_node_types.join(',')}</span>
-          )}
-          {policy.default_node_categories && policy.default_node_categories.length > 0 && (
-            <span className={styles.agySubMeta}>
-              类别: {policy.default_node_categories.map((c) => CATEGORY_LABEL_MAP[c] || c).join(',')}
+      {/* Two-Column Overview Cards: Direct Gateway + Fallback Policy */}
+      <div
+        className={`${styles.agyOverviewGrid} ${!directStatus ? styles.agyOverviewGridSingle : ''}`}
+      >
+        {directStatus && (
+          <div className={styles.agyOverviewCard}>
+            <div className={styles.agyOverviewCardHeader}>
+              <div className={styles.agyOverviewCardTitle}>
+                <IconGlobe size={15} />
+                <span>免代理直连网关</span>
+              </div>
+              <div className={styles.agyOverviewCardBadges}>
+                <span
+                  className={`${styles.healthPill} ${
+                    directStatus.gateway_reachable ? styles.healthy : styles.failed
+                  }`}
+                >
+                  {directStatus.gateway_reachable ? '在线' : '离线'}
+                </span>
+                <span
+                  className={`${styles.healthPill} ${
+                    directStatus.ca_cert_available ? styles.healthy : styles.degraded
+                  }`}
+                >
+                  CA {directStatus.ca_cert_available ? '已就绪' : '未配置'}
+                </span>
+              </div>
+            </div>
+
+            <div className={styles.agyOverviewMetrics}>
+              <div className={styles.agyOverviewMetric}>
+                <span className={styles.agyOverviewMetricLabel}>可用槽位</span>
+                <span className={styles.agyOverviewMetricValue}>
+                  {directStatus.pool
+                    ? `${directStatus.pool.healthy} / ${directStatus.pool.total}`
+                    : '—'}
+                </span>
+                {directStatus.pool && directStatus.pool.cooling > 0 && (
+                  <span className={styles.agyDangerMeta}>
+                    冷却中 {directStatus.pool.cooling}
+                  </span>
+                )}
+              </div>
+              <div className={styles.agyOverviewMetric}>
+                <span className={styles.agyOverviewMetricLabel}>累计转发请求</span>
+                <span className={styles.agyOverviewMetricValue}>
+                  {directStatus.pool ? directStatus.pool.total_requests : '—'}
+                </span>
+              </div>
+            </div>
+
+            <div className={styles.agyOverviewMetaRow}>
+              <span className={styles.agyOverviewMetaLabel}>入口</span>
+              <code className={styles.agyEndpointChip}>
+                {directStatus.server_host
+                  ? `${directStatus.server_host}${directStatus.server_port ? `:${directStatus.server_port}` : ''}`
+                  : '未配置'}
+              </code>
+              {directStatus.sync_domain && (
+                <code className={styles.agyEndpointChip}>{directStatus.sync_domain}</code>
+              )}
+              {!directStatus.gateway_reachable && directStatus.error && (
+                <span className={styles.agyDangerMeta}>{directStatus.error}</span>
+              )}
+            </div>
+
+            <div className={styles.agyOverviewCardFooter}>
+              <span className={styles.agySubMeta}>
+                {directStatus.target_hosts?.length ?? 0} 个拦截域名
+              </span>
+              <div className={styles.agyOverviewActions}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setDirectSlotsModalOpen(true)}
+                >
+                  管理槽位 ({directStatus.pool?.total ?? 0})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={directDownloading || !directStatus.ca_cert_available}
+                  title={!directStatus.ca_cert_available ? '服务端尚未挂载私有 CA 根证书' : undefined}
+                  onClick={handleDownloadDirectCA}
+                >
+                  <span className={styles.agyBtnInner}>
+                    {directDownloading ? <LoadingSpinner size={13} /> : <IconDownload size={13} />}
+                    <span>下载 CA 证书</span>
+                  </span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={directScriptDownloading}
+                  onClick={handleDownloadDirectBootstrap}
+                >
+                  <span className={styles.agyBtnInner}>
+                    {directScriptDownloading ? <LoadingSpinner size={13} /> : <IconDownload size={13} />}
+                    <span>安装脚本</span>
+                  </span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={directCopying}
+                  onClick={handleCopyDirectBundle}
+                >
+                  <span className={styles.agyBtnInner}>
+                    {directCopying ? <LoadingSpinner size={13} /> : <IconCopy size={13} />}
+                    <span>{directCopying ? '导出中...' : '复制插件配置包'}</span>
+                  </span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className={styles.agyOverviewCard}>
+          <div className={styles.agyOverviewCardHeader}>
+            <div className={styles.agyOverviewCardTitle}>
+              <IconShieldCheck size={15} />
+              <span>Fallback 策略基线</span>
+            </div>
+            <div className={styles.agyOverviewCardBadges}>
+              <span
+                className={`${styles.healthPill} ${
+                  policy.auto_fallback_enabled ? styles.healthy : styles.unknown
+                }`}
+              >
+                自动 Fallback:{' '}
+                {policy.auto_fallback_enabled
+                  ? `开启 (${policy.probe_interval_seconds}s / ${policy.failure_threshold}次)`
+                  : '仅手动'}
+              </span>
+              <span
+                className={`${styles.healthPill} ${
+                  policy.fail_closed ? styles.healthy : styles.degraded
+                }`}
+              >
+                Fail-Closed: {policy.fail_closed ? '严格禁止串IP' : '宽松'}
+              </span>
+            </div>
+          </div>
+
+          <div className={styles.agyPolicyTagList}>
+            <span className={styles.agyPolicyTag}>
+              默认模式: {FALLBACK_MODE_LABEL_MAP[policy.default_fallback_mode] || policy.default_fallback_mode}
             </span>
-          )}
-          {policy.excluded_domains && policy.excluded_domains.length > 0 && (
-            <span className={styles.agyDangerMeta}>排除域名: {policy.excluded_domains.join(', ')}</span>
-          )}
+            {policy.default_countries && policy.default_countries.length > 0 && (
+              <span className={styles.agyPolicyTag}>国家: {policy.default_countries.join(', ')}</span>
+            )}
+            {policy.default_node_types && policy.default_node_types.length > 0 && (
+              <span className={styles.agyPolicyTag}>协议: {policy.default_node_types.join(', ')}</span>
+            )}
+            {policy.default_node_categories && policy.default_node_categories.length > 0 && (
+              <span className={styles.agyPolicyTag}>
+                类别: {policy.default_node_categories.map((c) => CATEGORY_LABEL_MAP[c] || c).join(', ')}
+              </span>
+            )}
+            {policy.excluded_domains && policy.excluded_domains.length > 0 && (
+              <span className={`${styles.agyPolicyTag} ${styles.agyPolicyTagDanger}`}>
+                排除域名: {policy.excluded_domains.join(', ')}
+              </span>
+            )}
+          </div>
+
+          <div className={styles.agyOverviewCardFooter}>
+            <span className={styles.agySubMeta}>
+              备用池节点: {policy.standby_pool?.length ?? 0} · 切换记录: {fallbackHistory.length}
+            </span>
+            <Button size="sm" variant="secondary" onClick={handleOpenPolicyModal}>
+              编辑策略 / 查看切换记录 ({fallbackHistory.length})
+            </Button>
+          </div>
         </div>
-        <Button size="sm" variant="ghost" onClick={handleOpenPolicyModal}>
-          编辑策略 / 查看切换记录 ({fallbackHistory.length})
-        </Button>
       </div>
 
       {/* CPA Hardening Posture Checks */}
@@ -1864,6 +2146,107 @@ export function AgyProxyIsolationSection() {
           <p>
             确定移除 {unbindTarget?.account ?? ''} 的独立本地代理监听端口与绑定记录吗？
           </p>
+        </div>
+      </Modal>
+      {/* Direct Gateway Slot Pool Management Modal */}
+      <Modal
+        open={directSlotsModalOpen}
+        onClose={() => setDirectSlotsModalOpen(false)}
+        title="免代理直连网关 · 脱敏槽位管理"
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              disabled={directSlotBusy !== null}
+              onClick={handleReloadDirectSlots}
+            >
+              {directSlotBusy === 'reload' ? '刷新中...' : '刷新槽位池'}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={directSlotBusy !== null || !(directStatus?.pool?.cooling)}
+              onClick={() => void handleResetDirectCooldown('all')}
+            >
+              {directSlotBusy === 'all' ? '重置中...' : '重置全部冷却'}
+            </Button>
+            <Button variant="ghost" onClick={() => setDirectSlotsModalOpen(false)}>
+              关闭
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          <div className={styles.agyOverviewMetaRow}>
+            <span className={styles.agyPolicyTag}>
+              总槽位: {directStatus?.pool?.total ?? 0}
+            </span>
+            <span className={styles.agyPolicyTag}>
+              就绪: {directStatus?.pool?.healthy ?? 0}
+            </span>
+            <span className={styles.agyPolicyTag}>
+              冷却中: {directStatus?.pool?.cooling ?? 0}
+            </span>
+            <span className={styles.agyPolicyTag}>
+              累计请求: {directStatus?.pool?.total_requests ?? 0}
+            </span>
+          </div>
+          <div className={styles.tableWrapper}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>槽位</th>
+                  <th>套餐</th>
+                  <th>状态</th>
+                  <th>成功 / 失败</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(directStatus?.pool?.slots ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      暂无可用槽位（请确认服务端 agy 凭据目录并点击刷新）
+                    </td>
+                  </tr>
+                ) : (
+                  (directStatus?.pool?.slots ?? []).map((slot) => (
+                    <tr key={slot.slot}>
+                      <td>
+                        <code className={styles.agyEndpointChip}>{slot.slot}</code>
+                      </td>
+                      <td>{slot.plan || 'standard'}</td>
+                      <td>
+                        <span
+                          className={`${styles.healthPill} ${
+                            slot.status === 'ready' ? styles.healthy : styles.degraded
+                          }`}
+                        >
+                          {slot.status === 'ready'
+                            ? '就绪'
+                            : slot.cooldown_remaining_seconds
+                              ? `冷却 (${slot.cooldown_remaining_seconds}s)`
+                              : '冷却中'}
+                        </span>
+                      </td>
+                      <td>
+                        {slot.ok_count} / {slot.err_count}
+                      </td>
+                      <td>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={slot.status === 'ready' || directSlotBusy !== null}
+                          onClick={() => void handleResetDirectCooldown(slot.slot)}
+                        >
+                          {directSlotBusy === slot.slot ? '处理中...' : '重置冷却'}
+                        </Button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </Modal>
     </Card>
