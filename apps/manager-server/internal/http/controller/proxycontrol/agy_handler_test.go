@@ -166,6 +166,24 @@ func (s *stubAgyService) DirectBootstrapScript(_ context.Context, _ string) ([]b
 	return []byte("# mock bootstrap script\n"), nil
 }
 
+func (s *stubAgyService) DirectLauncherScript(_ context.Context, _ string) ([]byte, error) {
+	return []byte("# mock launcher script\n"), nil
+}
+
+func (s *stubAgyService) DirectIssueLaunchTicket(_ context.Context, _, slot, clientName string) (model.AgyDirectLaunchTicketResponse, error) {
+	return model.AgyDirectLaunchTicketResponse{
+		Status:     "ok",
+		Ticket:     "agytkt_mock",
+		Slot:       slot,
+		Client:     clientName,
+		ServerHost: "111.229.196.126",
+		ServerPort: 443,
+		SyncDomain: "agy-sync.local",
+		ExpiresIn:  300,
+		LaunchURI:  "agy-direct://launch?ticket=agytkt_mock",
+	}, nil
+}
+
 func newTestAgyHandler(t *testing.T, stub *stubAgyService) (*Handler, string) {
 	t.Helper()
 	cfg := testutil.NewConfig(t)

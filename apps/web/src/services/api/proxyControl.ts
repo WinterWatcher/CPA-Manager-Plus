@@ -9,6 +9,8 @@ import type {
   AgyCandidateNodesResponse,
   AgyDirectClientBundle,
   AgyDirectControlResponse,
+  AgyDirectLaunchTicketRequest,
+  AgyDirectLaunchTicketResponse,
   AgyDirectStatusResponse,
   AgyFallbackRequest,
   AgyFallbackResult,
@@ -131,6 +133,19 @@ export const proxyControlApi = {
       responseType: 'blob',
     });
     return response.data as Blob;
+  },
+
+  downloadAgyDirectLauncherScript: async (): Promise<Blob> => {
+    const response = await apiClient.getRaw('/proxy/agy-direct/launcher-script', {
+      responseType: 'blob',
+    });
+    return response.data as Blob;
+  },
+
+  createAgyDirectLaunchTicket: async (
+    req: AgyDirectLaunchTicketRequest
+  ): Promise<AgyDirectLaunchTicketResponse> => {
+    return apiClient.post('/proxy/agy-direct/launch-ticket', req);
   },
 
   reloadAgyDirectSlots: async (): Promise<AgyDirectControlResponse> => {

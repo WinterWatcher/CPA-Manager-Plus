@@ -269,3 +269,23 @@ type AgyDirectControlResponse struct {
 	ResetCount int                   `json:"reset_count,omitempty"`
 	Pool       *AgyDirectPoolSummary `json:"pool,omitempty"`
 }
+
+// AgyDirectLaunchTicketRequest asks CPA to issue a short-lived one-time web launch ticket.
+type AgyDirectLaunchTicketRequest struct {
+	Slot   string `json:"slot,omitempty"`
+	Client string `json:"client,omitempty"`
+}
+
+// AgyDirectLaunchTicketResponse returns the agy-direct:// launch URI without exposing gateway SKs.
+type AgyDirectLaunchTicketResponse struct {
+	Status     string `json:"status"`
+	Ticket     string `json:"ticket"`
+	Slot       string `json:"slot,omitempty"`
+	Client     string `json:"client"`
+	ServerHost string `json:"server_host"`
+	ServerPort int    `json:"server_port"`
+	SyncDomain string `json:"sync_domain"`
+	ExpiresAt  string `json:"expires_at"`
+	ExpiresIn  int    `json:"expires_in"`
+	LaunchURI  string `json:"launch_uri"`
+}

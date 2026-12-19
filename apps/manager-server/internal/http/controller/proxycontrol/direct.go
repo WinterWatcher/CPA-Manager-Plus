@@ -60,6 +60,27 @@ func (h *Handler) handleAgyDirect(w http.ResponseWriter, r *http.Request, subPat
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(script)
 
+	case subPath == "/agy-direct/launcher-script" && r.Method == http.MethodGet:
+		script, err := agySvc.DirectLauncherScript(ctx, cpaUpstreamURL)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="install-agy-launcher.ps1"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(script)
+
+	case subPath == "/agy-direct/launch-ticket" && r.Method == http.MethodPost:
+		var req model.AgyDirectLaunchTicketRequest
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
+		res, err := agySvc.DirectIssueLaunchTicket(ctx, cpaUpstreamURL, req.Slot, req.Client)
+		if err != nil {
+			writeAgyError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, res)
+
 	case subPath == "/agy-direct/reload" && r.Method == http.MethodPost:
 		res, err := agySvc.DirectReloadSlots(ctx, cpaUpstreamURL)
 		if err != nil {

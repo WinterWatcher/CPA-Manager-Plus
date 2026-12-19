@@ -7,7 +7,7 @@ import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { IconCopy, IconDownload, IconGlobe, IconRefreshCw, IconShieldCheck } from '@/components/ui/icons';
+import { IconCopy, IconDownload, IconExternalLink, IconGlobe, IconRefreshCw, IconShieldCheck } from '@/components/ui/icons';
 import { useNotificationStore } from '@/stores';
 import { proxyControlApi } from '@/services/api/proxyControl';
 import type {
@@ -16,6 +16,7 @@ import type {
   AgyAutoAssignRequest,
   AgyBindingsOverview,
   AgyCandidateNode,
+  AgyDirectLaunchTicketResponse,
   AgyDirectStatusResponse,
   AgyFallbackMode,
   AgyFallbackResult,
@@ -114,6 +115,12 @@ export function AgyProxyIsolationSection() {
   const [directScriptDownloading, setDirectScriptDownloading] = useState(false);
   const [directSlotsModalOpen, setDirectSlotsModalOpen] = useState(false);
   const [directSlotBusy, setDirectSlotBusy] = useState<string | null>(null);
+  const [launchModalOpen, setLaunchModalOpen] = useState(false);
+  const [launchSlot, setLaunchSlot] = useState<string>('auto');
+  const [launchClient, setLaunchClient] = useState<'app' | 'ide' | 'cli'>('app');
+  const [launchBusy, setLaunchBusy] = useState(false);
+  const [launcherDownloading, setLauncherDownloading] = useState(false);
+  const [lastLaunchTicket, setLastLaunchTicket] = useState<AgyDirectLaunchTicketResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [probingAccount, setProbingAccount] = useState<string | null>(null);
 
@@ -293,6 +300,82 @@ export function AgyProxyIsolationSection() {
       setDirectSlotBusy(null);
     }
   }, [showNotification]);
+
+  const handleDownloadDirectLauncher = useCallback(async () => {
+    setLauncherDownloading(true);
+    try {
+      const blob = await proxyControlApi.downloadAgyDirectLauncherScript();
+      if (!blob || blob.size === 0) {
+        showNotification('生成启动器安装脚本失败', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'install-agy-launcher.ps1';
+      a.click();
+      URL.revokeObjectURL(url);
+      showNotification('已下载启动器安装脚本 (install-agy-launcher.ps1)，免管理员运行即可注册 agy-direct://', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`下载启动器失败: ${msg}`, 'error');
+    } finally {
+      setLauncherDownloading(false);
+    }
+  }, [showNotification]);
+
+  const triggerLaunchUri = useCallback((uri: string) => {
+    const a = document.createElement('a');
+    a.href = uri;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, []);
+
+  const handleOpenLaunchModal = useCallback((slot = 'auto') => {
+    setLaunchSlot(slot || 'auto');
+    setLastLaunchTicket(null);
+    setLaunchModalOpen(true);
+  }, []);
+
+  const handleAuthorizeAndLaunch = useCallback(
+    async (overrideSlot?: string) => {
+      const targetSlot = overrideSlot !== undefined ? overrideSlot : launchSlot;
+      setLaunchBusy(true);
+      try {
+        const res = await proxyControlApi.createAgyDirectLaunchTicket({
+          slot: targetSlot === 'auto' ? '' : targetSlot,
+          client: launchClient,
+        });
+        setLastLaunchTicket(res);
+        setLaunchSlot(targetSlot || 'auto');
+        setLaunchModalOpen(true);
+        triggerLaunchUri(res.launch_uri);
+        showNotification(
+          `已签发一次性授权票据并唤起本地 Antigravity（${res.slot || '自动轮询池'}）`,
+          'success'
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotification(`签发启动授权失败: ${msg}`, 'error');
+      } finally {
+        setLaunchBusy(false);
+      }
+    },
+    [launchClient, launchSlot, showNotification, triggerLaunchUri]
+  );
+
+  const handleCopyLaunchUri = useCallback(async () => {
+    if (!lastLaunchTicket?.launch_uri) return;
+    try {
+      await copyTextWithFallback(lastLaunchTicket.launch_uri);
+      showNotification('已复制一次性启动链接（5 分钟内有效，用后即焚）', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotification(`复制失败: ${msg}`, 'error');
+    }
+  }, [copyTextWithFallback, lastLaunchTicket, showNotification]);
 
   const handleResetDirectCooldown = useCallback(
     async (slot?: string) => {
@@ -966,6 +1049,18 @@ export function AgyProxyIsolationSection() {
                 <Button
                   size="sm"
                   variant="primary"
+                  disabled={!directStatus.gateway_reachable}
+                  title={!directStatus.gateway_reachable ? '直连网关离线，暂无法授权启动' : undefined}
+                  onClick={() => handleOpenLaunchModal('auto')}
+                >
+                  <span className={styles.agyBtnInner}>
+                    <IconExternalLink size={13} />
+                    <span>打开 Antigravity</span>
+                  </span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
                   disabled={directCopying}
                   onClick={handleCopyDirectBundle}
                 >
@@ -2232,14 +2327,24 @@ export function AgyProxyIsolationSection() {
                         {slot.ok_count} / {slot.err_count}
                       </td>
                       <td>
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={slot.status === 'ready' || directSlotBusy !== null}
-                          onClick={() => void handleResetDirectCooldown(slot.slot)}
-                        >
-                          {directSlotBusy === slot.slot ? '处理中...' : '重置冷却'}
-                        </Button>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            disabled={launchBusy}
+                            onClick={() => void handleAuthorizeAndLaunch(slot.slot)}
+                          >
+                            打开
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={slot.status === 'ready' || directSlotBusy !== null}
+                            onClick={() => void handleResetDirectCooldown(slot.slot)}
+                          >
+                            {directSlotBusy === slot.slot ? '处理中...' : '重置冷却'}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -2247,6 +2352,148 @@ export function AgyProxyIsolationSection() {
               </tbody>
             </table>
           </div>
+        </div>
+      </Modal>
+      {/* Web-Authorized Local Antigravity Launch Modal */}
+      <Modal
+        open={launchModalOpen}
+        onClose={() => setLaunchModalOpen(false)}
+        title="网页授权打开本地 Antigravity（免登录 · 免开代理）"
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              disabled={launcherDownloading}
+              onClick={handleDownloadDirectLauncher}
+            >
+              <span className={styles.agyBtnInner}>
+                {launcherDownloading ? <LoadingSpinner size={13} /> : <IconDownload size={13} />}
+                <span>下载启动器插件</span>
+              </span>
+            </Button>
+            <Button
+              variant="primary"
+              disabled={launchBusy || !directStatus?.gateway_reachable}
+              onClick={() => void handleAuthorizeAndLaunch()}
+            >
+              <span className={styles.agyBtnInner}>
+                {launchBusy ? <LoadingSpinner size={13} /> : <IconExternalLink size={13} />}
+                <span>{launchBusy ? '授权中...' : '授权并打开 Antigravity'}</span>
+              </span>
+            </Button>
+            <Button variant="ghost" onClick={() => setLaunchModalOpen(false)}>
+              关闭
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div>
+              <div className={styles.agyOverviewMetaLabel} style={{ marginBottom: 6 }}>
+                选择账号槽位
+              </div>
+              <Select
+                value={launchSlot}
+                onChange={(val) => setLaunchSlot(String(val))}
+                options={[
+                  { value: 'auto', label: '自动轮询账号池（推荐）' },
+                  ...(directStatus?.pool?.slots ?? []).map((s) => ({
+                    value: s.slot,
+                    label: `${s.slot} (${s.plan || 'standard'} · ${s.status === 'ready' ? '就绪' : '冷却中'})`,
+                  })),
+                ]}
+              />
+            </div>
+            <div>
+              <div className={styles.agyOverviewMetaLabel} style={{ marginBottom: 6 }}>
+                目标客户端
+              </div>
+              <Select
+                value={launchClient}
+                onChange={(val) => setLaunchClient(val as 'app' | 'ide' | 'cli')}
+                options={[
+                  { value: 'app', label: 'Antigravity App' },
+                  { value: 'ide', label: 'Antigravity IDE' },
+                  { value: 'cli', label: 'agy CLI 终端' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary, rgba(148,163,184,0.08))',
+              fontSize: 12,
+              lineHeight: 1.6,
+            }}
+          >
+            <div>
+              工作方式：签发 <strong>5 分钟一次性授权票据</strong>（URL 不包含主 SK），通过{' '}
+              <code>agy-direct://</code> 唤起本地启动器兑换会话并直连{' '}
+              <code>
+                {directStatus?.server_host}
+                {directStatus?.server_port ? `:${directStatus.server_port}` : ''}
+              </code>
+              ，全程免开本地代理。
+            </div>
+            <div style={{ marginTop: 4, color: 'var(--text-secondary)' }}>
+              首次使用或浏览器未弹出？请先点击左下角 <strong>「下载启动器插件」</strong> 并运行{' '}
+              <code>install-agy-launcher.ps1</code>（免管理员权限，自动导入私有 CA、注册协议并兼容无限N代插件）。
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={directDownloading || !directStatus?.ca_cert_available}
+                onClick={handleDownloadDirectCA}
+              >
+                下载 CA 证书
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={directScriptDownloading}
+                onClick={handleDownloadDirectBootstrap}
+              >
+                下载完整安装脚本
+              </Button>
+              {lastLaunchTicket && (
+                <Button size="xs" variant="ghost" onClick={handleCopyLaunchUri}>
+                  复制一次性启动链接
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {lastLaunchTicket && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-color)',
+                fontSize: 12,
+              }}
+            >
+              <div>
+                已生成一次性授权（{lastLaunchTicket.slot || '自动轮询池'} /{' '}
+                {lastLaunchTicket.client}，有效期 {lastLaunchTicket.expires_in}s）：
+              </div>
+              <code
+                style={{
+                  display: 'block',
+                  marginTop: 6,
+                  wordBreak: 'break-all',
+                  fontSize: 11,
+                }}
+              >
+                {lastLaunchTicket.launch_uri}
+              </code>
+            </div>
+          )}
         </div>
       </Modal>
     </Card>

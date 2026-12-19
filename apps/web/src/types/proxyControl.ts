@@ -401,3 +401,21 @@ export interface AgyDirectControlResponse {
   reset_count?: number;
   pool?: AgyDirectPoolSummary;
 }
+
+export interface AgyDirectLaunchTicketRequest {
+  slot?: string;
+  client?: 'app' | 'ide' | 'cli';
+}
+
+export interface AgyDirectLaunchTicketResponse {
+  status: string;
+  ticket: string;
+  slot?: string;
+  client: 'app' | 'ide' | 'cli' | string;
+  server_host: string;
+  server_port: number;
+  sync_domain: string;
+  expires_at: string;
+  expires_in: number;
+  launch_uri: string;
+}

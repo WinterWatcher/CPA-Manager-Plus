@@ -35,6 +35,8 @@ type AgyService interface {
 	DirectReloadSlots(ctx context.Context, cpaUpstreamURL string) (model.AgyDirectControlResponse, error)
 	DirectResetCooldown(ctx context.Context, cpaUpstreamURL, slot string) (model.AgyDirectControlResponse, error)
 	DirectBootstrapScript(ctx context.Context, cpaUpstreamURL string) ([]byte, error)
+	DirectLauncherScript(ctx context.Context, cpaUpstreamURL string) ([]byte, error)
+	DirectIssueLaunchTicket(ctx context.Context, cpaUpstreamURL, slot, clientName string) (model.AgyDirectLaunchTicketResponse, error)
 }
 
 type Handler struct {
