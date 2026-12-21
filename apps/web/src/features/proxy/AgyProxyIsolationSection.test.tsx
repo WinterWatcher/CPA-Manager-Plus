@@ -414,4 +414,38 @@ describe('AgyProxyIsolationSection', () => {
     });
     expect(proxyControlApi.resetAgyDirectCooldown).toHaveBeenCalledWith('all');
   });
+
+  it('opens foolproof new PC setup guide modal and generates command with SK and dir', async () => {
+    vi.mocked(proxyControlApi.getAgyDirectStatus).mockResolvedValue({
+      enabled: true,
+      server_host: '111.229.196.126',
+      server_port: 443,
+      sync_domain: 'agy-sync.local',
+      ca_cert_available: true,
+      gateway_reachable: true,
+      pool: { total: 1, healthy: 1, cooling: 0, total_requests: 1, slots: [] },
+      target_hosts: ['daily-cloudcode-pa.googleapis.com'],
+      checked_at: '2026-12-21T09:00:00Z',
+    });
+
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(AgyProxyIsolationSection));
+    });
+
+    const guideBtn = renderer.root
+      .findAllByType('button')
+      .find((b) => getText(b).includes('新机部署向导'));
+    expect(guideBtn).toBeDefined();
+
+    await act(async () => {
+      await guideBtn!.props.onClick();
+    });
+
+    const text = getText(renderer.root);
+    expect(text).toContain('新电脑快速部署向导');
+    expect(text).toContain('bootstrap-new-pc.ps1');
+    expect(text).toContain('agy-direct-ctl.ps1');
+    expect(text).toContain('加固边界说明');
+  });
 });

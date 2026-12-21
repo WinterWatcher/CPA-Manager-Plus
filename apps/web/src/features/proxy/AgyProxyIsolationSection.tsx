@@ -121,6 +121,9 @@ export function AgyProxyIsolationSection() {
   const [launchBusy, setLaunchBusy] = useState(false);
   const [launcherDownloading, setLauncherDownloading] = useState(false);
   const [lastLaunchTicket, setLastLaunchTicket] = useState<AgyDirectLaunchTicketResponse | null>(null);
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
+  const [setupGuideDir, setSetupGuideDir] = useState('C:\\Software\\Antigravity-jailbreak');
+  const [setupGuideSk, setSetupGuideSk] = useState('');
   const [loading, setLoading] = useState(true);
   const [probingAccount, setProbingAccount] = useState<string | null>(null);
 
@@ -323,6 +326,64 @@ export function AgyProxyIsolationSection() {
       setLauncherDownloading(false);
     }
   }, [showNotification]);
+
+  const handleCopyCommand = useCallback(
+    async (cmd: string, label: string) => {
+      try {
+        await copyTextWithFallback(cmd);
+        showNotification(`已复制${label}`, 'success');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotification(`复制失败: ${msg}`, 'error');
+      }
+    },
+    [copyTextWithFallback, showNotification]
+  );
+
+  const normalizedKitDir = useMemo(() => {
+    const trimmed = setupGuideDir.trim().replace(/[\\/]+$/, '');
+    return trimmed || 'C:\\Software\\Antigravity-jailbreak';
+  }, [setupGuideDir]);
+
+  const setupInitCommand = useMemo(() => {
+    const skVal = setupGuideSk.trim() || '<你的SK>';
+    const parts = [
+      `powershell -NoProfile -ExecutionPolicy Bypass -File "${normalizedKitDir}\\direct\\bootstrap-new-pc.ps1"`,
+      `-SK "${skVal}"`,
+    ];
+    if (directStatus?.server_host) {
+      parts.push(`-ServerHost "${directStatus.server_host}"`);
+    }
+    if (directStatus?.server_port && directStatus.server_port !== 443) {
+      parts.push(`-ServerPort ${directStatus.server_port}`);
+    }
+    if (directStatus?.sync_domain && directStatus.sync_domain !== 'agy-sync.local') {
+      parts.push(`-SyncDomain "${directStatus.sync_domain}"`);
+    }
+    return parts.join(' ');
+  }, [directStatus?.server_host, directStatus?.server_port, directStatus?.sync_domain, normalizedKitDir, setupGuideSk]);
+
+  const setupOpsCommands = useMemo(
+    () => [
+      {
+        label: '查状态',
+        cmd: `powershell -NoProfile -ExecutionPolicy Bypass -File "${normalizedKitDir}\\direct\\agy-direct-ctl.ps1" -Action status`,
+      },
+      {
+        label: '重启隧道与分流',
+        cmd: `powershell -NoProfile -ExecutionPolicy Bypass -File "${normalizedKitDir}\\direct\\agy-direct-ctl.ps1" -Action restart`,
+      },
+      {
+        label: '一键切回官方直连',
+        cmd: `powershell -NoProfile -ExecutionPolicy Bypass -File "${normalizedKitDir}\\direct\\agy-direct-ctl.ps1" -Action restore`,
+      },
+      {
+        label: '重新导出新机包',
+        cmd: `powershell -NoProfile -ExecutionPolicy Bypass -File "${normalizedKitDir}\\direct\\agy-direct-ctl.ps1" -Action export-pack`,
+      },
+    ],
+    [normalizedKitDir]
+  );
 
   const triggerLaunchUri = useCallback((uri: string) => {
     const a = document.createElement('a');
@@ -1045,6 +1106,13 @@ export function AgyProxyIsolationSection() {
                     {directScriptDownloading ? <LoadingSpinner size={13} /> : <IconDownload size={13} />}
                     <span>安装脚本</span>
                   </span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setSetupGuideOpen(true)}
+                >
+                  <span>新机部署向导</span>
                 </Button>
                 <Button
                   size="sm"
@@ -2461,6 +2529,16 @@ export function AgyProxyIsolationSection() {
               >
                 下载完整安装脚本
               </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  setLaunchModalOpen(false);
+                  setSetupGuideOpen(true);
+                }}
+              >
+                打开新机部署向导
+              </Button>
               {lastLaunchTicket && (
                 <Button size="xs" variant="ghost" onClick={handleCopyLaunchUri}>
                   复制一次性启动链接
@@ -2494,6 +2572,257 @@ export function AgyProxyIsolationSection() {
               </code>
             </div>
           )}
+        </div>
+      </Modal>
+      {/* Foolproof New PC Zero-Proxy Direct Setup Wizard Modal */}
+      <Modal
+        open={setupGuideOpen}
+        onClose={() => setSetupGuideOpen(false)}
+        title="新电脑快速部署向导（零代理直连服务器）"
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              disabled={directDownloading || !directStatus?.ca_cert_available}
+              onClick={handleDownloadDirectCA}
+            >
+              下载 CA 证书
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={directScriptDownloading}
+              onClick={handleDownloadDirectBootstrap}
+            >
+              下载安装脚本
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void handleCopyCommand(setupInitCommand, '一键初始化命令')}
+            >
+              <span className={styles.agyBtnInner}>
+                <IconCopy size={13} />
+                <span>复制一键初始化命令</span>
+              </span>
+            </Button>
+            <Button variant="ghost" onClick={() => setSetupGuideOpen(false)}>
+              关闭
+            </Button>
+          </div>
+        }
+      >
+        <div className={styles.modalContent} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 10,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary, rgba(148,163,184,0.08))',
+            }}
+          >
+            <div>
+              <div className={styles.agyOverviewMetaLabel} style={{ marginBottom: 4 }}>
+                新电脑目录位置（自动拼入命令）
+              </div>
+              <Input
+                value={setupGuideDir}
+                onChange={(e) => setSetupGuideDir(e.target.value)}
+                placeholder="C:\Software\Antigravity-jailbreak"
+              />
+            </div>
+            <div>
+              <div className={styles.agyOverviewMetaLabel} style={{ marginBottom: 4 }}>
+                你的 SK 密钥（仅浏览器本地拼命令，不上传）
+              </div>
+              <Input
+                value={setupGuideSk}
+                onChange={(e) => setSetupGuideSk(e.target.value)}
+                placeholder="留空则生成 <你的SK> 占位符"
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 12,
+              lineHeight: 1.65,
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>第 1 步：前置环境</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>安装 Node.js &gt;= 20 与 Antigravity App（或 IDE）：</span>
+              <code className={styles.agyEndpointChip}>winget install OpenJS.NodeJS.LTS</code>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  void handleCopyCommand('winget install OpenJS.NodeJS.LTS', 'Node.js 安装命令')
+                }
+              >
+                复制
+              </Button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 12,
+              lineHeight: 1.65,
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>第 2 步：携带目录与证书</div>
+            <div>
+              将整份 <code>Antigravity-jailbreak</code> 目录复制到新电脑（如{' '}
+              <code>{normalizedKitDir}</code>），并把{' '}
+              <code>agy-direct-newpc-pack.zip</code> 中的 <code>certs</code> 放到该目录的{' '}
+              <code>direct\certs\</code>（提供 <code>ca.crt</code>、<code>loopback.crt</code>、
+              <code>loopback.key</code>）。
+            </div>
+            <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={directDownloading || !directStatus?.ca_cert_available}
+                onClick={handleDownloadDirectCA}
+              >
+                下载 CA 证书
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={launcherDownloading}
+                onClick={handleDownloadDirectLauncher}
+              >
+                下载启动器插件
+              </Button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 12,
+              lineHeight: 1.65,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
+              <span style={{ fontWeight: 600 }}>第 3 步：一条命令完成初始化（PowerShell 运行，写 hosts 会弹出 UAC）</span>
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => void handleCopyCommand(setupInitCommand, '一键初始化命令')}
+              >
+                复制命令
+              </Button>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: '8px 10px',
+                borderRadius: 6,
+                background: 'var(--bg-secondary, rgba(148,163,184,0.1))',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-all',
+                fontSize: 11,
+              }}
+            >
+              {setupInitCommand}
+            </pre>
+            <div style={{ marginTop: 6, color: 'var(--text-secondary)', fontSize: 11 }}>
+              可选参数：<code>-ServerHost &quot;{directStatus?.server_host || '111.229.196.126'}&quot;</code>、
+              <code>-ServerPort {directStatus?.server_port || 443}</code>、
+              <code>-SyncDomain &quot;{directStatus?.sync_domain || 'agy-sync.local'}&quot;</code>、
+              <code>-SkipHosts</code>、<code>-SkipSync</code>、<code>-NoAutostart</code>。
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 12,
+              lineHeight: 1.65,
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>第 4 步：重启生效</div>
+            <div>
+              完全退出并重新打开 Antigravity App / IDE（或新开终端运行 <code>agy</code>），即可免代理直连服务器并拉取完整模型列表与池化配额。
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 12,
+              lineHeight: 1.6,
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>第 5 步：后续常用运维命令</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {setupOpsCommands.map((item) => (
+                <div
+                  key={item.label}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    background: 'var(--bg-secondary, rgba(148,163,184,0.08))',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong style={{ marginRight: 6 }}>{item.label}:</strong>
+                    <code style={{ fontSize: 11, wordBreak: 'break-all' }}>{item.cmd}</code>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => void handleCopyCommand(item.cmd, `${item.label}命令`)}
+                  >
+                    复制
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-color)',
+              fontSize: 11,
+              lineHeight: 1.6,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>加固边界说明</div>
+            <div>
+              • <code>bootstrap-new-pc.ps1</code> 仅在传入的 <code>KitRoot</code>（或其父目录）存在{' '}
+              <code>bin\agarmor.mjs</code> 与 <code>start-proxy.ps1</code> 时自动注册开机自启并启动 443/47800 守护；因此新机部署需携带完整{' '}
+              <code>Antigravity-jailbreak</code> 目录而不仅解压 <code>agy-direct-newpc-pack.zip</code>。
+            </div>
+            <div>
+              • <code>direct/</code> 是 <code>~/.agy-server-sync/</code> 的收拢副本，后续若升级了{' '}
+              <code>sync-app-auth.ps1</code> 等文件，请同步更新两处或以 <code>direct/</code> 为基准再执行{' '}
+              <code>bootstrap-new-pc.ps1 -SkipHosts</code>。
+            </div>
+          </div>
         </div>
       </Modal>
     </Card>
