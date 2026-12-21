@@ -259,9 +259,9 @@ if (-not [string]::IsNullOrWhiteSpace($caPem)) {
     [System.IO.File]::WriteAllText($caPath, ($caPem.Trim() + [Environment]::NewLine), (New-Object System.Text.UTF8Encoding($false)))
     certutil -user -addstore Root $caPath | Out-Null
     [Environment]::SetEnvironmentVariable("NODE_EXTRA_CA_CERTS", $caPath, "User")
-    [Environment]::SetEnvironmentVariable("SSL_CERT_FILE", $caPath, "User")
     $env:NODE_EXTRA_CA_CERTS = $caPath
-    $env:SSL_CERT_FILE = $caPath
+    # SSL_CERT_FILE would replace the system trust store for Go/OpenSSL/Python
+    # and break unrelated HTTPS clients. The CA is already in CurrentUser\Root.
     Write-Host "[OK] Installed private Root CA to CurrentUser\Root"
 }
 
@@ -269,7 +269,7 @@ if (-not [string]::IsNullOrWhiteSpace($caPem)) {
 $launcherJs = @'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -344,8 +344,28 @@ function writeCliCredential(vp) {
   writeFileSync(tokPath, JSON.stringify(payload), "utf8");
 }
 
-function updateAgarmorConfig({ host, port, domain, sk, slot }) {
+function readText(p) {
+  try { return existsSync(p) ? readFileSync(p, "utf8").trim() : ""; } catch { return ""; }
+}
+
+function findKitRoot() {
   const candidates = [
+    process.env.AGY_KIT_ROOT || "",
+    readText(join(SYNC_DIR, "kit-root.txt")),
+    join(homedir(), "文档", "OpenCodeProjects", "服务器", "Antigravity-jailbreak"),
+    "C:\\Software\\无限N代反重力破甲",
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    if (existsSync(join(dir, "bin", "agarmor.mjs")) && existsSync(join(dir, "agarmor.config.json"))) {
+      return dir;
+    }
+  }
+  return "";
+}
+
+function updateAgarmorConfig({ host, port, domain, sk, slot, kitRoot }) {
+  const candidates = [
+    ...(kitRoot ? [join(kitRoot, "agarmor.config.json")] : []),
     join(homedir(), "文档", "OpenCodeProjects", "服务器", "Antigravity-jailbreak", "agarmor.config.json"),
     "C:\\Software\\无限N代反重力破甲\\agarmor.config.json",
   ];
@@ -369,21 +389,68 @@ function updateAgarmorConfig({ host, port, domain, sk, slot }) {
   }
 }
 
+function syncDesktop(vp, kitRoot) {
+  const profilePath = join(SYNC_DIR, "virtual-profile.json");
+  writeFileSync(profilePath, JSON.stringify(vp || {}, null, 2), "utf8");
+  const syncPs1 = join(SYNC_DIR, "sync-app-auth.ps1");
+  if (existsSync(syncPs1)) {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", syncPs1, "-Action", "Sync"], {
+      encoding: "utf8", timeout: 30000, windowsHide: true,
+    });
+    if (r.status !== 0) throw new Error("sync-app-auth failed: " + (r.stderr || r.stdout || r.status));
+  } else {
+    writeCliCredential(vp);
+  }
+  const syncIde = kitRoot ? join(kitRoot, "scripts", "agy-sync-ide.mjs") : "";
+  if (syncIde && existsSync(syncIde)) {
+    const r = spawnSync(process.execPath, [syncIde, profilePath], {
+      encoding: "utf8", timeout: 30000, windowsHide: true,
+    });
+    if (r.status !== 0) throw new Error("agy-sync-ide failed: " + (r.stderr || r.stdout || r.status));
+  }
+}
+
+function ensureTunnel(kitRoot) {
+  if (!kitRoot) return;
+  const tunnel = join(kitRoot, "scripts", "agy-tunnel.cjs");
+  if (!existsSync(tunnel)) return;
+  const pidPath = join(SYNC_DIR, "tunnel.pid");
+  const pid = Number(readText(pidPath));
+  if (pid) { try { process.kill(pid, 0); return; } catch {} }
+  spawn(process.execPath, [tunnel, "--kit=" + kitRoot], {
+    detached: true, stdio: "ignore", windowsHide: true, cwd: kitRoot,
+  }).unref();
+}
+
+function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+function clientEnv() {
+  const env = { ...process.env };
+  // Electron's child processes inherit this flag from an Electron-hosted shell;
+  // it turns Antigravity.exe into a headless Node process that exits at once.
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
 function launchClient(clientName) {
   const localApp = process.env.LOCALAPPDATA || "";
   if (clientName === "ide") {
-    const ideExe = join(localApp, "Programs", "Antigravity IDE", "Antigravity.exe");
-    const fallbackExe = join(localApp, "Programs", "antigravity-ide", "Antigravity.exe");
-    const target = existsSync(ideExe) ? ideExe : (existsSync(fallbackExe) ? fallbackExe : "");
-    if (target) spawn(target, [], { detached: true, stdio: "ignore" }).unref();
+    const candidates = [
+      join(localApp, "Programs", "Antigravity IDE", "Antigravity IDE.exe"),
+      join(localApp, "Programs", "Antigravity IDE", "Antigravity.exe"),
+      join(localApp, "Programs", "antigravity-ide", "Antigravity IDE.exe"),
+      join(localApp, "Programs", "antigravity-ide", "Antigravity.exe"),
+    ];
+    const target = candidates.find((p) => existsSync(p)) || "";
+    if (target) spawn(target, [], { detached: true, stdio: "ignore", env: clientEnv() }).unref();
     return target;
   }
   if (clientName === "cli") {
-    spawn("powershell.exe", ["-NoExit", "-Command", "agy"], { detached: true, stdio: "ignore" }).unref();
+    spawn("powershell.exe", ["-NoExit", "-Command", "agy"], { detached: true, stdio: "ignore", env: clientEnv() }).unref();
     return "agy";
   }
   const appExe = join(localApp, "Programs", "antigravity", "Antigravity.exe");
-  if (existsSync(appExe)) spawn(appExe, [], { detached: true, stdio: "ignore" }).unref();
+  if (existsSync(appExe)) spawn(appExe, ["--remote-debugging-port=0"], { detached: true, stdio: "ignore", env: clientEnv() }).unref();
   return appExe;
 }
 
@@ -402,7 +469,13 @@ async function main() {
 
   const data = await exchangeTicket({ host, port, domain, ticket });
   mkdirSync(SYNC_DIR, { recursive: true });
+  const kitRoot = findKitRoot();
+  if (kitRoot) writeFileSync(join(SYNC_DIR, "kit-root.txt"), kitRoot, "utf8");
   const prev = readJson(APP_SYNC_FILE) || {};
+  // Use server pool auto-routing ("") unless the launch ticket explicitly
+  // specifies a dedicated slot.
+  const rawSlot = String(data.slot || "").trim().toLowerCase();
+  const pinnedSlot = rawSlot === "auto" ? "" : rawSlot;
   writeFileSync(APP_SYNC_FILE, JSON.stringify({
     ...prev,
     enabled: true,
@@ -410,16 +483,22 @@ async function main() {
     serverPort: port,
     syncDomain: domain,
     sk: data.sk,
-    pinnedSlot: data.slot || "",
-    autoManageLoopback: prev.autoManageLoopback !== false,
+    pinnedSlot,
+    kitRoot,
+    // The 443/47800 supervisor owns the listeners; do not let the Electron
+    // hook start a second, direct-to-server tunnel that bypasses 47800.
+    autoManageLoopback: false,
     autoSyncCredential: true,
     showBadge: true,
   }, null, 2), "utf8");
 
   writeCliCredential(data.virtual_profile);
-  updateAgarmorConfig({ host, port, domain, sk: data.sk, slot: data.slot || "" });
+  updateAgarmorConfig({ host, port, domain, sk: data.sk, slot: pinnedSlot, kitRoot });
+  syncDesktop(data.virtual_profile, kitRoot);
+  ensureTunnel(kitRoot);
+  await wait(1200);
   const launched = launchClient(data.client || clientName);
-  const logLine = "[" + new Date().toISOString() + "] OK slot=" + (data.slot || "auto") + " client=" + (data.client || clientName) + " launched=" + launched + "\n";
+  const logLine = "[" + new Date().toISOString() + "] OK slot=" + pinnedSlot + " client=" + (data.client || clientName) + " launched=" + launched + "\n";
   writeFileSync(join(SYNC_DIR, "launcher.log"), logLine, { flag: "a" });
 }
 
@@ -438,7 +517,7 @@ $launcherPath = Join-Path $SyncDir "agy-direct-launcher.mjs"
 $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 $cmdPath = Join-Path $SyncDir "agy-direct-launcher.cmd"
 $cmdBody = '@echo off' + [Environment]::NewLine + '"' + $nodeCmd + '" "' + $launcherPath + '" "%%~1"' + [Environment]::NewLine
-[System.IO.File]::WriteAllText($cmdPath, $cmdBody, (New-Object System.Text.ASCIIEncoding()))
+[System.IO.File]::WriteAllText($cmdPath, $cmdBody, (New-Object System.Text.ASCIIEncoding))
 
 $protoRoot = "HKCU:\Software\Classes\agy-direct"
 New-Item -Path "$protoRoot\shell\open\command" -Force | Out-Null
@@ -449,7 +528,8 @@ Set-ItemProperty -Path "$protoRoot\shell\open\command" -Name "(default)" -Value 
 Write-Host "[OK] Registered agy-direct:// protocol handler -> $cmdPath"
 Write-Host "[DONE] Now click '打开 Antigravity' on CPAMP to launch with zero proxy."
 `, caPEM, host, port, domain)
-	return []byte(script), nil
+	utf8BOM := []byte{0xEF, 0xBB, 0xBF}
+	return append(utf8BOM, []byte(script)...), nil
 }
 
 // DirectBootstrapScript generates a self-contained Windows PowerShell onboarding script without embedding any SK secret.
@@ -554,5 +634,6 @@ if (Test-Path $setupScript) {
 }
 Write-Host "[DONE] AGY client onboarding config written to $SyncDir"
 `, host, port, domain, caPEM, hostsList.String())
-	return []byte(script), nil
+	utf8BOM := []byte{0xEF, 0xBB, 0xBF}
+	return append(utf8BOM, []byte(script)...), nil
 }
